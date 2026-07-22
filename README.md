@@ -1,6 +1,6 @@
 # Microrobot Tracking System
 
-Microrobot Tracking System is a local Streamlit application for microscopy-video analysis of micromotors and biohybrid microrobots. It provides a full MVP pipeline from video loading and scale calibration to object detection, multi-object tracking, motility analysis, and export of annotated results.
+Microrobot Tracking System is a local Streamlit application for microscopy-video analysis of micromotors, biohybrid microrobots, and optional tracer-particle MSD comparison. It provides a full MVP pipeline from video loading and scale calibration to object detection, multi-object tracking, motility analysis, and export of annotated results.
 
 The project is designed for Windows-first local use, with an emphasis on reproducibility, interpretability, and lightweight classical computer vision rather than heavy cloud or deep-learning dependencies.
 
@@ -16,10 +16,22 @@ The project is designed for Windows-first local use, with an emphasis on reprodu
 - Tracks multiple objects over time
 - Computes per-track and population-level motility statistics
 - Exports CSV, JSON, annotated video, and plot outputs
+- Optionally runs a separate tracer-particle MSD workspace for active-vs-static comparison
 
-## Current UI workflow
+## Workspaces
 
-The current UI uses a single main frame canvas plus a compact top toolbar:
+The app now exposes two parallel top-level workspaces:
+
+- `Microrobot Tracking`
+- `Tracer-particle MSD`
+
+The original micromotor workflow remains unchanged in the tracking workspace.
+
+The MSD workspace is optional and lazily rendered. It only runs detection, tracking, MSD calculation, and MSD exports after the user enters that workspace and clicks the MSD analysis button.
+
+## Microrobot Tracking workflow
+
+The micromotor workflow uses a single main frame canvas plus a compact top toolbar:
 
 - `Inspect`
 - `Set fps and calibration`
@@ -35,6 +47,32 @@ The selected mode controls what you draw on the current frame:
 - Negative mode: draw red sample boxes around debris, bubbles, dust, or other distractors
 
 The same main frame area is reused throughout the workflow so the user stays anchored to the video frame they are currently reviewing.
+
+## Tracer-particle MSD workflow
+
+The MSD workspace is designed for comparing two condition videos:
+
+- `Active algae condition`
+- `Static/no-algae control`
+
+For each condition you can:
+
+- load a local video or TIFF stack
+- set or share FPS
+- calibrate pixel-to-micron scale
+- draw an ROI
+- annotate positive tracer-particle examples
+- annotate negative examples such as algae, aggregates, debris, and artifacts
+- estimate a lightweight tracer classifier
+
+The intended tracer objects are `0.53 um polystyrene tracer particles`, treated as diffraction-limited spots in the first MVP.
+
+The MSD workspace then produces:
+
+- representative frames with detections
+- trajectory overlays
+- spatial speed heatmaps
+- active-vs-static MSD curves with SD or SEM bands
 
 ## Analysis pipeline
 
@@ -74,6 +112,14 @@ This MVP intentionally prioritizes reliability and interpretability over deep-le
 - Hungarian matching
 - Short-gap interpolation
 - Simple confidence and track-quality flags
+
+### Tracer-particle MSD
+
+- Reuses the same local video-loading, calibration, ROI, detection, and tracking infrastructure
+- Computes lag using actual frame-number differences rather than assuming array index equals lag
+- Excludes interpolated tracking rows from MSD by default
+- Supports optional drift correction
+- Aggregates MSD by first computing per-track curves and then summary statistics across tracks
 
 ## Metrics
 
@@ -115,6 +161,19 @@ Each run creates a timestamped export folder containing files such as:
 - `per_track_speed_vs_time.png`
 - `msd_plot.png` when enough trajectories are available
 
+When the optional MSD workspace is run, it creates a separate MSD export folder containing:
+
+- `active_tracks.csv`
+- `static_tracks.csv`
+- `per_track_msd.csv`
+- `msd_summary.csv`
+- `msd_parameters.json`
+- `representative_frames.png`
+- `trajectory_comparison.png`
+- `speed_heatmap_comparison.png`
+- `msd_comparison.png`
+- `msd_four_panel_figure.png`
+
 ## Project structure
 
 ```text
@@ -125,6 +184,7 @@ micromotor_tracker/
     calibration.py
     detection.py
     export.py
+    msd.py
     tracking.py
     video_io.py
     visualization.py
@@ -174,6 +234,8 @@ python -m unittest discover -s tests
 - Dense overlaps and frequent occlusions can still reduce tracking quality
 - The review workflow does not yet include advanced annotation management or manual track editing
 - TIFF stacks generally still require manual FPS confirmation
+- The tracer-particle heatmap currently bins in image-space pixels while reporting speed in calibrated units when calibration is available
+- The first MSD implementation assumes approximately stationary imaging scale and does not yet include batch multi-video comparison
 
 ## Future improvements
 

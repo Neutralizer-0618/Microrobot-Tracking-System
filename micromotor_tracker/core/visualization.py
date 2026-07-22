@@ -7,6 +7,7 @@ import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy.ndimage import gaussian_filter
 
 
 def _track_color(track_id: int) -> tuple[int, int, int]:
@@ -216,4 +217,264 @@ def write_annotated_video(
             writer.write(overlay)
     finally:
         writer.release()
+    return output_path
+
+
+def _rgb_image(frame: np.ndarray) -> np.ndarray:
+    if frame.ndim == 2:
+        return frame
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+
+def render_trajectory_overlay(
+    base_frame: np.ndarray,
+    track_rows: pd.DataFrame,
+    min_track_length: int,
+    max_tracks: int,
+) -> np.ndarray:
+    canvas = base_frame.copy()
+    eligible = []
+    for track_id, group in track_rows.groupby("track_id"):
+        group = group.sort_values("frame")
+        if len(group) < max(2, int(min_track_length)):
+            continue
+        eligible.append((int(track_id), group))
+    eligible.sort(key=lambda item: len(item[1]), reverse=True)
+    for track_id, group in eligible[: max(1, int(max_tracks))]:
+        color = _track_color(track_id)
+        points = group[["x", "y"]].to_numpy(dtype=int)
+        if len(points) >= 2:
+            cv2.polylines(canvas, [points.reshape(-1, 1, 2)], False, color, 2)
+        cv2.putText(
+            canvas,
+            f"ID {track_id}",
+            tuple(points[-1]),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.4,
+            color,
+            1,
+            cv2.LINE_AA,
+        )
+    return canvas
+
+
+def save_representative_frames_comparison(
+    active_image: np.ndarray,
+    static_image: np.ndarray,
+    output_path: str,
+) -> str:
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    for axis, image, title in zip(axes, [active_image, static_image], ["Active algae", "Static control"]):
+        axis.imshow(_rgb_image(image))
+        axis.set_title(title)
+        axis.axis("off")
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+    return output_path
+
+
+def save_trajectory_comparison(
+    active_frame: np.ndarray,
+    active_tracks: pd.DataFrame,
+    static_frame: np.ndarray,
+    static_tracks: pd.DataFrame,
+    min_track_length: int,
+    max_tracks: int,
+    output_path: str,
+) -> str:
+    active_overlay = render_trajectory_overlay(active_frame, active_tracks, min_track_length, max_tracks)
+    static_overlay = render_trajectory_overlay(static_frame, static_tracks, min_track_length, max_tracks)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    for axis, image, title in zip(axes, [active_overlay, static_overlay], ["Active trajectories", "Static trajectories"]):
+        axis.imshow(_rgb_image(image))
+        axis.set_title(title)
+        axis.axis("off")
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+    return output_path
+
+
+def _heatmap_from_speed_observations(
+    speed_observations: pd.DataFrame,
+    frame_width: int,
+    frame_height: int,
+    bin_size_px: float,
+    min_count: int,
+    smoothing_sigma: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    if speed_observations.empty:
+        x_bins = max(1, int(np.ceil(frame_width / max(bin_size_px, 1.0))))
+        y_bins = max(1, int(np.ceil(frame_height / max(bin_size_px, 1.0))))
+        return np.full((y_bins, x_bins), np.nan), np.zeros((y_bins, x_bins), dtype=int)
+
+    bin_size = max(float(bin_size_px), 1.0)
+    x_edges = np.arange(0, frame_width + bin_size, bin_size)
+    y_edges = np.arange(0, frame_height + bin_size, bin_size)
+    if len(x_edges) < 2:
+        x_edges = np.array([0.0, float(frame_width)], dtype=float)
+    if len(y_edges) < 2:
+        y_edges = np.array([0.0, float(frame_height)], dtype=float)
+
+    sums, _, _ = np.histogram2d(
+        speed_observations["midpoint_y_px"],
+        speed_observations["midpoint_x_px"],
+        bins=[y_edges, x_edges],
+        weights=speed_observations["speed"],
+    )
+    counts, _, _ = np.histogram2d(
+        speed_observations["midpoint_y_px"],
+        speed_observations["midpoint_x_px"],
+        bins=[y_edges, x_edges],
+    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean_speeds = sums / counts
+    mean_speeds[counts < max(int(min_count), 1)] = np.nan
+    if smoothing_sigma > 0:
+        filled = np.nan_to_num(mean_speeds, nan=0.0)
+        smoothed = gaussian_filter(filled, sigma=smoothing_sigma)
+        smoothed_counts = gaussian_filter(counts.astype(float), sigma=smoothing_sigma)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mean_speeds = smoothed / np.maximum(smoothed_counts, 1e-6)
+        mean_speeds[counts < max(int(min_count), 1)] = np.nan
+    return mean_speeds, counts.astype(int)
+
+
+def create_speed_heatmap_comparison_figure(
+    active_speeds: pd.DataFrame,
+    static_speeds: pd.DataFrame,
+    active_frame_shape: tuple[int, int],
+    static_frame_shape: tuple[int, int],
+    bin_size_px: float,
+    min_count: int,
+    smoothing_sigma: float,
+):
+    active_heatmap, active_counts = _heatmap_from_speed_observations(
+        active_speeds, active_frame_shape[1], active_frame_shape[0], bin_size_px, min_count, smoothing_sigma
+    )
+    static_heatmap, static_counts = _heatmap_from_speed_observations(
+        static_speeds, static_frame_shape[1], static_frame_shape[0], bin_size_px, min_count, smoothing_sigma
+    )
+    valid_values = np.concatenate(
+        [
+            active_heatmap[np.isfinite(active_heatmap)],
+            static_heatmap[np.isfinite(static_heatmap)],
+        ]
+    )
+    vmin = float(np.nanmin(valid_values)) if valid_values.size else 0.0
+    vmax = float(np.nanmax(valid_values)) if valid_values.size else 1.0
+    if vmax <= vmin:
+        vmax = vmin + 1.0
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    for axis, heatmap, counts, title in zip(
+        axes,
+        [active_heatmap, static_heatmap],
+        [active_counts, static_counts],
+        ["Active speed heatmap", "Static speed heatmap"],
+    ):
+        image = axis.imshow(heatmap, cmap="inferno", vmin=vmin, vmax=vmax)
+        axis.set_title(title)
+        axis.set_xlabel("Spatial bin (x)")
+        axis.set_ylabel("Spatial bin (y)")
+        axis.text(
+            0.02,
+            0.02,
+            f"min count {min_count}, bins with data {int(np.isfinite(heatmap).sum())}",
+            transform=axis.transAxes,
+            color="white",
+            fontsize=8,
+            ha="left",
+            va="bottom",
+            bbox={"facecolor": "black", "alpha": 0.35, "pad": 3},
+        )
+    fig.colorbar(image, ax=axes.ravel().tolist(), fraction=0.03, pad=0.02, label="Mean speed")
+    plt.tight_layout()
+    return fig
+
+
+def save_speed_heatmap_comparison(
+    active_speeds: pd.DataFrame,
+    static_speeds: pd.DataFrame,
+    active_frame_shape: tuple[int, int],
+    static_frame_shape: tuple[int, int],
+    bin_size_px: float,
+    min_count: int,
+    smoothing_sigma: float,
+    output_path: str,
+) -> str:
+    fig = create_speed_heatmap_comparison_figure(
+        active_speeds=active_speeds,
+        static_speeds=static_speeds,
+        active_frame_shape=active_frame_shape,
+        static_frame_shape=static_frame_shape,
+        bin_size_px=bin_size_px,
+        min_count=min_count,
+        smoothing_sigma=smoothing_sigma,
+    )
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+    return output_path
+
+
+def create_msd_comparison_figure(
+    active_summary: pd.DataFrame,
+    static_summary: pd.DataFrame,
+    error_display: str,
+):
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    error_column = "sem_msd" if str(error_display).upper() == "SEM" else "sd_msd"
+    for summary, color, label in [
+        (active_summary, "#d62828", "Active algae"),
+        (static_summary, "#1d3557", "Static control"),
+    ]:
+        if summary.empty:
+            continue
+        x = summary["lag_time_s"].to_numpy(dtype=float)
+        y = summary["mean_msd"].to_numpy(dtype=float)
+        e = summary[error_column].to_numpy(dtype=float)
+        ax.plot(x, y, color=color, linewidth=2, label=label)
+        ax.fill_between(x, y - e, y + e, color=color, alpha=0.18)
+    ax.set_xlabel("Lag time (s)")
+    ax.set_ylabel("MSD")
+    ax.set_title(f"Active vs static MSD ({error_display.upper()})")
+    ax.legend()
+    plt.tight_layout()
+    return fig
+
+
+def save_msd_comparison_plot(
+    active_summary: pd.DataFrame,
+    static_summary: pd.DataFrame,
+    error_display: str,
+    output_path: str,
+) -> str:
+    fig = create_msd_comparison_figure(active_summary, static_summary, error_display)
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+    return output_path
+
+
+def save_msd_four_panel_figure(
+    representative_frames_path: str,
+    trajectory_comparison_path: str,
+    speed_heatmap_comparison_path: str,
+    msd_comparison_path: str,
+    output_path: str,
+) -> str:
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    items = [
+        ("Representative frames", representative_frames_path),
+        ("Trajectories", trajectory_comparison_path),
+        ("Speed heatmaps", speed_heatmap_comparison_path),
+        ("MSD comparison", msd_comparison_path),
+    ]
+    for axis, (title, path) in zip(axes.ravel(), items):
+        axis.imshow(plt.imread(path))
+        axis.set_title(title)
+        axis.axis("off")
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
     return output_path

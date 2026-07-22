@@ -59,6 +59,24 @@ class AnalysisConfig:
 
 
 @dataclass
+class MSDConfig:
+    max_lag_s: float = 1.0
+    min_track_length: int = 5
+    min_displacement_pairs: int = 3
+    include_interpolated: bool = False
+    drift_correction: bool = False
+    override_duration_limit: bool = False
+    error_display: str = "SEM"
+    heatmap_bin_size: float = 25.0
+    heatmap_min_count: int = 3
+    heatmap_smoothing_sigma: float = 0.0
+    max_trajectories_display: int = 100
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class CalibrationConfig:
     line_length_pixels: Optional[float] = None
     real_length_um: Optional[float] = None
