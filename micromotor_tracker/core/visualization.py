@@ -233,6 +233,8 @@ def render_trajectory_overlay(
     max_tracks: int,
 ) -> np.ndarray:
     canvas = base_frame.copy()
+    if track_rows.empty or "track_id" not in track_rows.columns:
+        return canvas
     eligible = []
     for track_id, group in track_rows.groupby("track_id"):
         group = group.sort_values("frame")
@@ -423,25 +425,89 @@ def create_msd_comparison_figure(
     static_summary: pd.DataFrame,
     error_display: str,
 ):
-    fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = plt.subplots(figsize=(6.2, 5.0))
     error_column = "sem_msd" if str(error_display).upper() == "SEM" else "sd_msd"
-    for summary, color, label in [
-        (active_summary, "#d62828", "Active algae"),
-        (static_summary, "#1d3557", "Static control"),
+    unit_candidates = [
+        summary["coord_unit"].iloc[0]
+        for summary in [active_summary, static_summary]
+        if not summary.empty and "coord_unit" in summary
+    ]
+    msd_unit = f" ({unit_candidates[0]}^2)" if unit_candidates else ""
+
+    plotted_y = []
+    plotted_any = False
+    for summary, color, label, zorder in [
+        (active_summary, "#3366ff", "Active", 3),
+        (static_summary, "#e5252a", "Static", 5),
     ]:
         if summary.empty:
             continue
+        plotted_any = True
         x = summary["lag_time_s"].to_numpy(dtype=float)
         y = summary["mean_msd"].to_numpy(dtype=float)
         e = summary[error_column].to_numpy(dtype=float)
-        ax.plot(x, y, color=color, linewidth=2, label=label)
-        ax.fill_between(x, y - e, y + e, color=color, alpha=0.18)
-    ax.set_xlabel("Lag time (s)")
-    ax.set_ylabel("MSD")
-    ax.set_title(f"Active vs static MSD ({error_display.upper()})")
-    ax.legend()
+        plotted_y.extend((y + e).tolist())
+        ax.errorbar(
+            x,
+            y,
+            yerr=e,
+            color=color,
+            marker="o",
+            markersize=4.0,
+            linewidth=1.8,
+            elinewidth=1.0,
+            capsize=2.5,
+            label=label,
+            alpha=0.95,
+            zorder=zorder,
+        )
+
+    if active_summary.empty:
+        ax.text(0.02, 0.92, "No active MSD rows", transform=ax.transAxes, color="#3366ff", fontsize=9)
+    if static_summary.empty:
+        ax.text(0.02, 0.86, "No static MSD rows", transform=ax.transAxes, color="#e5252a", fontsize=9)
+
+    ax.set_ylabel(f"MSD{msd_unit}")
+    ax.set_xlabel("Lag time Δt (s)")
+    ax.set_title(f"Active vs Static MSD ({error_display.upper()})")
+    ax.grid(True, color="#e6e6e6", linewidth=0.8, alpha=0.75)
+    ax.axhline(0, color="#777777", linewidth=0.8)
+    if plotted_any:
+        ax.legend(loc="upper left", frameon=False)
+    if plotted_y:
+        upper = max(plotted_y) * 1.08
+        ax.set_ylim(-max(upper * 0.025, 0.05), upper)
+    for spine in ["top", "right"]:
+        ax.spines[spine].set_visible(False)
     plt.tight_layout()
     return fig
+
+
+def create_msd_summary_figure(msd_summary: pd.DataFrame, error_display: str):
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    if msd_summary.empty:
+        ax.text(0.5, 0.5, "No valid MSD rows", ha="center", va="center")
+        ax.set_axis_off()
+        return fig
+
+    error_column = "sem_msd" if str(error_display).upper() == "SEM" else "sd_msd"
+    x = msd_summary["lag_time_s"].to_numpy(dtype=float)
+    y = msd_summary["mean_msd"].to_numpy(dtype=float)
+    e = msd_summary[error_column].to_numpy(dtype=float)
+    ax.plot(x, y, color="#15616d", linewidth=2)
+    ax.fill_between(x, y - e, y + e, color="#15616d", alpha=0.18)
+    ax.set_xlabel("Lag time (s)")
+    ax.set_ylabel("MSD")
+    ax.set_title(f"Single-video MSD ({error_display.upper()})")
+    plt.tight_layout()
+    return fig
+
+
+def save_msd_summary_plot(msd_summary: pd.DataFrame, error_display: str, output_path: str) -> str:
+    fig = create_msd_summary_figure(msd_summary, error_display)
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
+    return output_path
 
 
 def save_msd_comparison_plot(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import hashlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Generator, Optional
@@ -96,10 +97,13 @@ class VideoSource:
 
 
 def save_uploaded_file(file_name: str, data: bytes) -> str:
-    suffix = Path(file_name).suffix
+    original_path = Path(file_name)
+    suffix = original_path.suffix
+    digest = hashlib.sha256(data).hexdigest()[:12]
+    safe_stem = original_path.stem.replace(" ", "_")
     temp_dir = Path(tempfile.gettempdir()) / "micromotor_tracker_uploads"
     temp_dir.mkdir(parents=True, exist_ok=True)
-    temp_path = temp_dir / file_name
+    temp_path = temp_dir / f"{safe_stem}_{digest}{suffix}"
     temp_path.write_bytes(data)
     if temp_path.suffix.lower() != suffix.lower():
         temp_path = temp_path.with_suffix(suffix)
@@ -157,4 +161,3 @@ def load_video_source(path: str) -> VideoSource:
         return VideoSource(str(file_path), metadata)
     finally:
         cap.release()
-

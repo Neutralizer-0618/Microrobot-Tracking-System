@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -11,7 +12,7 @@ from PIL import Image
 from micromotor_tracker.core.analysis import compute_population_summary, compute_track_statistics, filter_results_by_mean_speed
 from micromotor_tracker.core.calibration import compute_calibration
 from micromotor_tracker.core.detection import run_detection
-from micromotor_tracker.core.export import export_msd_results, export_results
+from micromotor_tracker.core.export import export_msd_results, export_results, export_single_msd_results
 from micromotor_tracker.core.msd import (
     compute_per_track_msd,
     compute_speed_observations,
@@ -24,6 +25,7 @@ from micromotor_tracker.core.visualization import (
     build_speed_distribution_table,
     create_motility_ratio_figure,
     create_msd_comparison_figure,
+    create_msd_summary_figure,
     create_speed_distribution_figure,
     create_speed_heatmap_comparison_figure,
     draw_detection_overlay,
@@ -93,6 +95,10 @@ def init_msd_state() -> None:
         "msd_run_requested": False,
         "msd_results_ready": False,
         "msd_export_paths": None,
+        "msd_drift_correction": True,
+        "msd_active_source_info": {},
+        "msd_static_source_info": {},
+        "msd_single_source_info": {},
         "msd_active_detections": pd.DataFrame(),
         "msd_static_detections": pd.DataFrame(),
         "msd_active_track_rows": pd.DataFrame(),
@@ -108,14 +114,26 @@ def init_msd_state() -> None:
         "msd_static_frame_shape": None,
         "msd_active_fps_value": 30.0,
         "msd_static_fps_value": 30.0,
+        "msd_single_fps_value": 30.0,
         "msd_active_representative_frame": 0,
         "msd_static_representative_frame": 0,
+        "msd_single_representative_frame": 0,
+        "single_msd_results_ready": False,
+        "single_msd_export_paths": None,
+        "single_msd_detections": pd.DataFrame(),
+        "single_msd_track_rows": pd.DataFrame(),
+        "single_msd_per_track_msd": pd.DataFrame(),
+        "single_msd_summary": pd.DataFrame(),
+        "single_msd_speed_observations": pd.DataFrame(),
+        "single_msd_representative_image": None,
+        "single_msd_frame_shape": None,
+        "single_msd_parameters": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
 
-    for condition in MSD_CONDITIONS:
+    for condition in [*MSD_CONDITIONS.keys(), "single"]:
         prefix = msd_prefix(condition)
         condition_defaults = {
             f"{prefix}uploaded_name": None,
@@ -166,6 +184,19 @@ def reset_msd_results_state() -> None:
     st.session_state["msd_static_frame_shape"] = None
 
 
+def reset_single_msd_results_state() -> None:
+    st.session_state["single_msd_results_ready"] = False
+    st.session_state["single_msd_export_paths"] = None
+    st.session_state["single_msd_detections"] = pd.DataFrame()
+    st.session_state["single_msd_track_rows"] = pd.DataFrame()
+    st.session_state["single_msd_per_track_msd"] = pd.DataFrame()
+    st.session_state["single_msd_summary"] = pd.DataFrame()
+    st.session_state["single_msd_speed_observations"] = pd.DataFrame()
+    st.session_state["single_msd_representative_image"] = None
+    st.session_state["single_msd_frame_shape"] = None
+    st.session_state["single_msd_parameters"] = None
+
+
 def reset_msd_condition_state(condition: str) -> None:
     prefix = msd_prefix(condition)
     for suffix in [
@@ -196,7 +227,10 @@ def reset_msd_condition_state(condition: str) -> None:
             "classifier": None,
             "classifier_summary": None,
         }[suffix]
-    reset_msd_results_state()
+    if condition == "single":
+        reset_single_msd_results_state()
+    else:
+        reset_msd_results_state()
 
 
 def bump_canvas_revision() -> None:
@@ -450,11 +484,31 @@ def mode_config(mode: str) -> tuple[str, str, str]:
     return "transform", "#ffffff", "Inspect mode: browse frames and review overlays."
 
 
+def uploaded_file_signature(uploaded_file) -> tuple[str, str]:
+    data = uploaded_file.getvalue()
+    return uploaded_file.name, hashlib.sha256(data).hexdigest()
+
+
+def uploaded_file_source_info(uploaded_file, saved_path: str) -> dict:
+    file_name, digest = uploaded_file_signature(uploaded_file)
+    return {
+        "name": file_name,
+        "sha256": digest,
+        "short_hash": digest[:12],
+        "saved_path": saved_path,
+        "size_bytes": len(uploaded_file.getvalue()),
+    }
+
+
 def load_tracking_video(uploaded_file) -> None:
-    if uploaded_file is not None and uploaded_file.name != st.session_state["uploaded_name"]:
-        saved_path = save_uploaded_file(uploaded_file.name, uploaded_file.getvalue())
+    if uploaded_file is not None:
+        signature = uploaded_file_signature(uploaded_file)
+        if signature == st.session_state["uploaded_name"]:
+            return
+        data = uploaded_file.getvalue()
+        saved_path = save_uploaded_file(uploaded_file.name, data)
         st.session_state["video_source"] = load_video_source(saved_path)
-        st.session_state["uploaded_name"] = uploaded_file.name
+        st.session_state["uploaded_name"] = signature
         st.session_state["annotation_mode"] = "inspect"
         st.session_state["canvas_revision"] = 0
         st.session_state["canvas_drawings"] = {}
@@ -474,10 +528,15 @@ def load_msd_video(uploaded_file, condition: str) -> None:
     prefix = msd_prefix(condition)
     uploaded_key = f"{prefix}uploaded_name"
     source_key = f"{prefix}video_source"
-    if uploaded_file is not None and uploaded_file.name != st.session_state[uploaded_key]:
-        saved_path = save_uploaded_file(uploaded_file.name, uploaded_file.getvalue())
+    if uploaded_file is not None:
+        signature = uploaded_file_signature(uploaded_file)
+        if signature == st.session_state[uploaded_key]:
+            return
+        data = uploaded_file.getvalue()
+        saved_path = save_uploaded_file(uploaded_file.name, data)
         st.session_state[source_key] = load_video_source(saved_path)
-        st.session_state[uploaded_key] = uploaded_file.name
+        st.session_state[uploaded_key] = signature
+        st.session_state[f"msd_{condition}_source_info"] = uploaded_file_source_info(uploaded_file, saved_path)
         st.session_state[f"{prefix}annotation_mode"] = "inspect"
         st.session_state[f"{prefix}canvas_revision"] = 0
         st.session_state[f"{prefix}canvas_drawings"] = {}
@@ -494,7 +553,10 @@ def load_msd_video(uploaded_file, condition: str) -> None:
         fps_value = float(metadata.fps if metadata.fps_reliable and metadata.fps > 0 else 30.0)
         st.session_state[f"msd_{condition}_fps_value"] = fps_value
         st.session_state[f"msd_{condition}_representative_frame"] = 0
-        reset_msd_results_state()
+        if condition == "single":
+            reset_single_msd_results_state()
+        else:
+            reset_msd_results_state()
 
 
 def render_tracking_workspace() -> None:
@@ -1322,12 +1384,307 @@ def run_msd_condition_analysis(
     }
 
 
+def render_single_video_msd_workspace() -> None:
+    st.subheader("Single-video MSD")
+    st.write("Load one microscopy video, run particle detection and tracking, then read out MSD curves and data tables directly.")
+
+    uploaded_file = st.file_uploader(
+        "MSD video",
+        type=["mp4", "avi", "mov", "tif", "tiff"],
+        key="msd_single_uploader",
+    )
+    load_msd_video(uploaded_file, "single")
+
+    prefix = msd_prefix("single")
+    video_source = st.session_state[f"{prefix}video_source"]
+    if video_source is None:
+        st.info("Load one microscopy video or TIFF stack to begin single-video MSD analysis.")
+        return
+
+    metadata = video_source.metadata
+    default_fps = float(metadata.fps if metadata.fps_reliable and metadata.fps > 0 else st.session_state["msd_single_fps_value"])
+
+    setup_cols = st.columns(4)
+    fps_value = setup_cols[0].number_input("FPS", min_value=0.1, value=default_fps, step=0.1, key="msd_single_fps_input")
+    st.session_state["msd_single_fps_value"] = fps_value
+    micron_per_pixel_input = setup_cols[1].number_input(
+        "Micron per pixel",
+        min_value=0.0,
+        value=0.0,
+        step=0.01,
+        key="msd_single_micron_per_pixel",
+        help="Leave as 0 to report MSD in pixel units.",
+    )
+    representative_frame_index = setup_cols[2].slider(
+        "Representative frame",
+        0,
+        max(metadata.frame_count - 1, 0),
+        int(st.session_state["msd_single_representative_frame"]),
+        1,
+        key="msd_single_representative_slider",
+    )
+    st.session_state["msd_single_representative_frame"] = representative_frame_index
+    setup_cols[3].metric("Duration", f"{metadata.frame_count / fps_value:.2f} s")
+
+    if not metadata.fps_reliable:
+        st.warning("Video FPS metadata was unreliable. Please confirm the manual FPS value before running MSD.")
+
+    metric_cols = st.columns(4)
+    metric_cols[0].metric("Frames", metadata.frame_count)
+    metric_cols[1].metric("Width", metadata.width)
+    metric_cols[2].metric("Height", metadata.height)
+    metric_cols[3].metric("Unit", "um^2" if micron_per_pixel_input > 0 else "px^2")
+
+    frame = video_source.get_frame(representative_frame_index)
+    st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), caption="Representative frame", use_container_width=True)
+
+    with st.expander("Optional ROI and analysis parameters", expanded=True):
+        roi_enabled = st.checkbox("Restrict analysis to ROI", value=False, key="msd_single_roi_enabled")
+        roi_box = None
+        if roi_enabled:
+            roi_cols = st.columns(4)
+            roi_x = roi_cols[0].number_input("ROI x", min_value=0, max_value=max(metadata.width - 1, 0), value=0, step=1, key="msd_single_roi_x")
+            roi_y = roi_cols[1].number_input("ROI y", min_value=0, max_value=max(metadata.height - 1, 0), value=0, step=1, key="msd_single_roi_y")
+            roi_w = roi_cols[2].number_input("ROI width", min_value=1, max_value=max(metadata.width, 1), value=max(metadata.width, 1), step=1, key="msd_single_roi_w")
+            roi_h = roi_cols[3].number_input("ROI height", min_value=1, max_value=max(metadata.height, 1), value=max(metadata.height, 1), step=1, key="msd_single_roi_h")
+            roi_box = (
+                int(roi_x),
+                int(roi_y),
+                int(min(roi_w, metadata.width - roi_x)),
+                int(min(roi_h, metadata.height - roi_y)),
+            )
+
+        det_cols = st.columns(4)
+        threshold_method = det_cols[0].selectbox("Threshold method", ["otsu", "adaptive", "manual"], key="msd_single_threshold_method")
+        manual_threshold = det_cols[1].slider("Manual threshold", 0, 255, 128, key="msd_single_manual_threshold")
+        min_area = det_cols[2].number_input("Min particle area", min_value=1.0, value=5.0, step=1.0, key="msd_single_min_area")
+        max_area = det_cols[3].number_input("Max particle area", min_value=2.0, value=400.0, step=1.0, key="msd_single_max_area")
+
+        det_cols2 = st.columns(4)
+        blur_kernel = det_cols2[0].slider("Blur kernel", 1, 31, 3, step=2, key="msd_single_blur_kernel")
+        bg_sub = det_cols2[1].checkbox("Background subtraction", value=True, key="msd_single_bg_sub")
+        min_circularity = det_cols2[2].slider("Min circularity", 0.0, 1.5, 0.0, 0.01, key="msd_single_min_circularity")
+        max_circularity = det_cols2[3].slider("Max circularity", 0.1, 2.0, 1.6, 0.01, key="msd_single_max_circularity")
+
+        det_cols3 = st.columns(4)
+        min_aspect_ratio = det_cols3[0].number_input("Min aspect ratio", min_value=0.05, value=0.3, step=0.05, key="msd_single_min_aspect_ratio")
+        max_aspect_ratio = det_cols3[1].number_input("Max aspect ratio", min_value=0.1, value=3.0, step=0.1, key="msd_single_max_aspect_ratio")
+        min_confidence = det_cols3[2].slider("Min confidence", 0.0, 1.0, 0.15, 0.01, key="msd_single_min_confidence")
+        adaptive_block_size = det_cols3[3].slider("Adaptive block size", 3, 101, 21, step=2, key="msd_single_adaptive_block_size")
+
+        tracking_cols = st.columns(4)
+        max_link_distance = tracking_cols[0].number_input("Max linking distance (px)", min_value=1.0, value=25.0, step=1.0, key="msd_single_max_link_distance")
+        max_frame_gap = tracking_cols[1].number_input("Max frame gap", min_value=0, value=2, step=1, key="msd_single_max_frame_gap")
+        min_track_length = tracking_cols[2].number_input("Min accepted track length", min_value=2, value=5, step=1, key="msd_single_min_track_length")
+        low_conf_threshold = tracking_cols[3].slider("Low-confidence threshold", 0.0, 1.0, 0.4, 0.01, key="msd_single_low_conf_threshold")
+
+        msd_cols = st.columns(4)
+        max_lag_s = msd_cols[0].number_input("Maximum lag time (s)", min_value=0.01, value=1.0, step=0.1, key="msd_single_max_lag_s")
+        min_displacement_pairs = msd_cols[1].number_input("Minimum displacement pairs per lag", min_value=1, value=3, step=1, key="msd_single_min_displacement_pairs")
+        error_display = msd_cols[2].selectbox("Error display", ["SEM", "SD"], key="msd_single_error_display")
+        max_trajectories_display = msd_cols[3].number_input("Maximum trajectories displayed", min_value=1, value=100, step=1, key="msd_single_max_trajectories_display")
+
+        msd_cols2 = st.columns(3)
+        include_interpolated = msd_cols2[0].checkbox("Include interpolated rows", value=False, key="msd_single_include_interpolated")
+        drift_correction = msd_cols2[1].checkbox("Drift correction", value=False, key="msd_single_drift_correction")
+        override_duration_limit = msd_cols2[2].checkbox("Override one-quarter duration lag cap", value=False, key="msd_single_override_duration_limit")
+
+    detection_config = DetectionConfig(
+        threshold_method=threshold_method,
+        manual_threshold=manual_threshold,
+        adaptive_block_size=adaptive_block_size,
+        adaptive_c=5,
+        blur_kernel=blur_kernel,
+        use_background_subtraction=bg_sub,
+        background_blur_kernel=31,
+        min_area=min_area,
+        max_area=max_area,
+        min_circularity=min_circularity,
+        max_circularity=max_circularity,
+        min_aspect_ratio=min_aspect_ratio,
+        max_aspect_ratio=max_aspect_ratio,
+        min_confidence=min_confidence,
+    )
+    tracking_config = TrackingConfig(
+        max_link_distance=max_link_distance,
+        max_frame_gap=int(max_frame_gap),
+        min_track_length=int(min_track_length),
+        min_object_area=min_area,
+        max_object_area=max_area,
+        low_confidence_threshold=low_conf_threshold,
+    )
+    msd_config = MSDConfig(
+        max_lag_s=max_lag_s,
+        min_track_length=int(min_track_length),
+        min_displacement_pairs=int(min_displacement_pairs),
+        include_interpolated=include_interpolated,
+        drift_correction=drift_correction,
+        override_duration_limit=override_duration_limit,
+        error_display=error_display,
+        max_trajectories_display=int(max_trajectories_display),
+    )
+
+    if st.button("Run MSD from this video", type="primary", key="msd_single_run_analysis"):
+        try:
+            progress = st.progress(0.0, text="Detecting particles")
+
+            def update_progress(done: int, total: int) -> None:
+                progress.progress(done / max(total, 1), text=f"Detecting particles {done}/{total}")
+
+            detections = run_detection(video_source, detection_config, roi_box=roi_box, progress_callback=update_progress)
+            progress.progress(1.0, text="Tracking particles")
+            track_rows, _ = run_tracking(detections, tracking_config)
+            micron_per_pixel = float(micron_per_pixel_input) if micron_per_pixel_input > 0 else None
+            per_track_msd = compute_per_track_msd(
+                track_rows=track_rows,
+                fps=fps_value,
+                micron_per_pixel=micron_per_pixel,
+                max_lag_s=msd_config.max_lag_s,
+                min_track_length=msd_config.min_track_length,
+                min_displacement_pairs=1,
+                include_interpolated=msd_config.include_interpolated,
+                drift_correction=msd_config.drift_correction,
+                override_duration_limit=msd_config.override_duration_limit,
+            )
+            msd_summary = summarize_msd(per_track_msd, min_displacement_pairs=msd_config.min_displacement_pairs)
+            speed_observations = compute_speed_observations(
+                track_rows=track_rows,
+                fps=fps_value,
+                micron_per_pixel=micron_per_pixel,
+                min_track_length=msd_config.min_track_length,
+                include_interpolated=msd_config.include_interpolated,
+                drift_correction=msd_config.drift_correction,
+            )
+            representative_frame = video_source.get_frame(representative_frame_index)
+            representative_detections = detections[detections["frame"] == representative_frame_index]
+            representative_image = draw_detection_overlay(representative_frame, representative_detections, roi_box=roi_box)
+
+            st.session_state["single_msd_detections"] = detections
+            st.session_state["single_msd_track_rows"] = track_rows
+            st.session_state["single_msd_per_track_msd"] = per_track_msd
+            st.session_state["single_msd_summary"] = msd_summary
+            st.session_state["single_msd_speed_observations"] = speed_observations
+            st.session_state["single_msd_representative_image"] = representative_image
+            st.session_state["single_msd_frame_shape"] = representative_frame.shape[:2]
+            st.session_state["single_msd_parameters"] = {
+                "fps": fps_value,
+                "micron_per_pixel": micron_per_pixel,
+                "roi_box": roi_box,
+                "representative_frame": int(representative_frame_index),
+                "detection": detection_config.to_dict(),
+                "tracking": tracking_config.to_dict(),
+                "msd": msd_config.to_dict(),
+            }
+            st.session_state["single_msd_results_ready"] = True
+            progress.empty()
+            st.success("Single-video MSD analysis complete.")
+        except Exception as exc:
+            reset_single_msd_results_state()
+            st.error(f"Single-video MSD analysis failed: {exc}")
+
+    if not st.session_state["single_msd_results_ready"]:
+        return
+
+    st.subheader("MSD readout")
+    result_cols = st.columns(4)
+    track_rows = st.session_state["single_msd_track_rows"]
+    result_cols[0].metric("Detections", len(st.session_state["single_msd_detections"]))
+    result_cols[1].metric("Tracks", int(track_rows["track_id"].nunique()) if not track_rows.empty else 0)
+    result_cols[2].metric("MSD lag rows", len(st.session_state["single_msd_summary"]))
+    result_cols[3].metric("Per-track MSD rows", len(st.session_state["single_msd_per_track_msd"]))
+
+    image_cols = st.columns(2)
+    image_cols[0].image(
+        cv2.cvtColor(st.session_state["single_msd_representative_image"], cv2.COLOR_BGR2RGB),
+        caption="Detected particles",
+        use_container_width=True,
+    )
+    trajectory_image = render_trajectory_overlay(
+        st.session_state["single_msd_representative_image"],
+        st.session_state["single_msd_track_rows"],
+        int(min_track_length),
+        int(max_trajectories_display),
+    )
+    image_cols[1].image(cv2.cvtColor(trajectory_image, cv2.COLOR_BGR2RGB), caption="Trajectories", use_container_width=True)
+
+    st.pyplot(create_msd_summary_figure(st.session_state["single_msd_summary"], error_display), use_container_width=True)
+
+    table_tabs = st.tabs(["MSD summary", "Per-track MSD", "Tracks", "Detections", "Speed observations"])
+    table_tabs[0].dataframe(st.session_state["single_msd_summary"], use_container_width=True)
+    table_tabs[1].dataframe(st.session_state["single_msd_per_track_msd"], use_container_width=True)
+    table_tabs[2].dataframe(st.session_state["single_msd_track_rows"], use_container_width=True)
+    table_tabs[3].dataframe(st.session_state["single_msd_detections"], use_container_width=True)
+    table_tabs[4].dataframe(st.session_state["single_msd_speed_observations"], use_container_width=True)
+
+    download_cols = st.columns(3)
+    download_cols[0].download_button(
+        "Download MSD summary CSV",
+        st.session_state["single_msd_summary"].to_csv(index=False).encode("utf-8"),
+        file_name="msd_summary.csv",
+        mime="text/csv",
+        key="msd_single_download_summary",
+    )
+    download_cols[1].download_button(
+        "Download per-track MSD CSV",
+        st.session_state["single_msd_per_track_msd"].to_csv(index=False).encode("utf-8"),
+        file_name="per_track_msd.csv",
+        mime="text/csv",
+        key="msd_single_download_per_track",
+    )
+    download_cols[2].download_button(
+        "Download tracks CSV",
+        st.session_state["single_msd_track_rows"].to_csv(index=False).encode("utf-8"),
+        file_name="tracks.csv",
+        mime="text/csv",
+        key="msd_single_download_tracks",
+    )
+
+    st.subheader("Export single-video MSD files")
+    default_output_dir = str((Path(__file__).resolve().parents[1] / "outputs").resolve())
+    output_dir = st.text_input("Output base folder", value=default_output_dir, key="msd_single_output_dir")
+    if st.button("Export single-video MSD files", key="msd_single_export"):
+        try:
+            export_paths = export_single_msd_results(
+                output_dir=output_dir,
+                source_name=video_source.metadata.source_name,
+                detections=st.session_state["single_msd_detections"],
+                track_rows=st.session_state["single_msd_track_rows"],
+                per_track_msd=st.session_state["single_msd_per_track_msd"],
+                msd_summary=st.session_state["single_msd_summary"],
+                speed_observations=st.session_state["single_msd_speed_observations"],
+                msd_parameters=st.session_state["single_msd_parameters"],
+                representative_image=st.session_state["single_msd_representative_image"],
+                min_track_length=int(min_track_length),
+                max_tracks=int(max_trajectories_display),
+                error_display=error_display,
+            )
+            st.session_state["single_msd_export_paths"] = export_paths
+            st.success(f"Single-video MSD results exported to {export_paths['output_dir']}")
+        except Exception as exc:
+            st.error(f"Single-video MSD export failed: {exc}")
+
+    if st.session_state["single_msd_export_paths"] is not None:
+        with st.expander("Exported single-video MSD file paths", expanded=False):
+            st.json(st.session_state["single_msd_export_paths"])
+
+
 def render_msd_workspace() -> None:
     st.subheader("Tracer-particle MSD")
     st.write(
         "Optional tracer-particle mean-squared-displacement workspace for comparing active algae flow against a static control without changing the main microrobot tracking workflow."
     )
     st.caption("Lazy execution: this workspace only performs detection, tracking, MSD, and export after you enter this tab-like view and click the analysis button.")
+
+    msd_mode = st.radio(
+        "MSD mode",
+        ["Single video readout", "Active/static comparison"],
+        horizontal=True,
+        key="msd_mode",
+        label_visibility="collapsed",
+    )
+    if msd_mode == "Single video readout":
+        render_single_video_msd_workspace()
+        return
 
     shared = st.checkbox(
         "Share FPS and calibration between both videos",
@@ -1506,7 +1863,7 @@ def render_msd_workspace() -> None:
 
     msd_cols2 = st.columns(4)
     include_interpolated = msd_cols2[0].checkbox("Include interpolated rows", value=False, key="msd_include_interpolated")
-    drift_correction = msd_cols2[1].checkbox("Drift correction", value=False, key="msd_drift_correction")
+    drift_correction = msd_cols2[1].checkbox("Drift correction", value=True, key="msd_drift_correction")
     override_duration_limit = msd_cols2[2].checkbox("Override one-quarter duration lag cap", value=False, key="msd_override_duration_limit")
     heatmap_min_count = msd_cols2[3].number_input("Heatmap minimum count", min_value=1, value=3, step=1, key="msd_heatmap_min_count")
 
@@ -1627,11 +1984,27 @@ def render_msd_workspace() -> None:
         return
 
     st.subheader("MSD outputs")
+    active_source_info = st.session_state.get("msd_active_source_info", {})
+    static_source_info = st.session_state.get("msd_static_source_info", {})
+    source_cols = st.columns(2)
+    source_cols[0].caption(
+        f"Active source: {active_source_info.get('name', 'unknown')} "
+        f"[{active_source_info.get('short_hash', 'no-hash')}]"
+    )
+    source_cols[1].caption(
+        f"Static source: {static_source_info.get('name', 'unknown')} "
+        f"[{static_source_info.get('short_hash', 'no-hash')}]"
+    )
+    if active_source_info and static_source_info and active_source_info.get("sha256") == static_source_info.get("sha256"):
+        st.error("Active and static uploads have identical file content. Please upload two different files before comparing MSD.")
+
     result_cols = st.columns(4)
-    result_cols[0].metric("Active tracks", int(st.session_state["msd_active_track_rows"]["track_id"].nunique()) if not st.session_state["msd_active_track_rows"].empty else 0)
-    result_cols[1].metric("Static tracks", int(st.session_state["msd_static_track_rows"]["track_id"].nunique()) if not st.session_state["msd_static_track_rows"].empty else 0)
-    result_cols[2].metric("MSD lag rows", len(st.session_state["msd_summary"]))
-    result_cols[3].metric("Per-track MSD rows", len(st.session_state["msd_per_track_msd"]))
+    active_track_count = int(st.session_state["msd_active_track_rows"]["track_id"].nunique()) if not st.session_state["msd_active_track_rows"].empty else 0
+    static_track_count = int(st.session_state["msd_static_track_rows"]["track_id"].nunique()) if not st.session_state["msd_static_track_rows"].empty else 0
+    result_cols[0].metric("Active detections", len(st.session_state["msd_active_detections"]))
+    result_cols[1].metric("Static detections", len(st.session_state["msd_static_detections"]))
+    result_cols[2].metric("Active tracks", active_track_count)
+    result_cols[3].metric("Static tracks", static_track_count)
 
     st.markdown("**A. Representative frames**")
     rep_cols = st.columns(2)
@@ -1672,6 +2045,10 @@ def render_msd_workspace() -> None:
     st.markdown("**D. Active-versus-static MSD**")
     active_summary = st.session_state["msd_summary"][st.session_state["msd_summary"]["condition"] == "active"].reset_index(drop=True)
     static_summary = st.session_state["msd_summary"][st.session_state["msd_summary"]["condition"] == "static"].reset_index(drop=True)
+    if active_summary.empty:
+        st.warning("Active video produced no MSD rows. Try lowering minimum track length, minimum displacement pairs, or particle detection thresholds.")
+    if static_summary.empty:
+        st.warning("Static video produced no MSD rows, so its curve cannot be drawn. Try lowering minimum track length, minimum displacement pairs, or static detection thresholds.")
     st.pyplot(create_msd_comparison_figure(active_summary, static_summary, error_display), use_container_width=True)
 
     with st.expander("Detailed MSD tables", expanded=False):

@@ -256,3 +256,68 @@ def export_msd_results(
         "msd_comparison_png": str(msd_comparison_path),
         "msd_four_panel_figure_png": str(four_panel_path),
     }
+
+
+def export_single_msd_results(
+    *,
+    output_dir: str,
+    source_name: str,
+    detections: pd.DataFrame,
+    track_rows: pd.DataFrame,
+    per_track_msd: pd.DataFrame,
+    msd_summary: pd.DataFrame,
+    speed_observations: pd.DataFrame,
+    msd_parameters: Dict,
+    representative_image,
+    min_track_length: int,
+    max_tracks: int,
+    error_display: str,
+) -> Dict[str, Optional[str]]:
+    from micromotor_tracker.core.visualization import (
+        render_trajectory_overlay,
+        save_msd_summary_plot,
+    )
+
+    import cv2
+
+    target_dir = create_output_dir(output_dir, f"{Path(source_name).stem}_single_msd")
+    detections_path = target_dir / "per_frame_detections.csv"
+    tracks_path = target_dir / "tracks.csv"
+    per_track_msd_path = target_dir / "per_track_msd.csv"
+    msd_summary_path = target_dir / "msd_summary.csv"
+    speed_observations_path = target_dir / "speed_observations.csv"
+    parameters_path = target_dir / "msd_parameters.json"
+    representative_path = target_dir / "representative_detections.png"
+    trajectory_path = target_dir / "trajectory_overlay.png"
+    msd_plot_path = target_dir / "msd_plot.png"
+
+    detections.to_csv(detections_path, index=False)
+    track_rows.to_csv(tracks_path, index=False)
+    per_track_msd.to_csv(per_track_msd_path, index=False)
+    msd_summary.to_csv(msd_summary_path, index=False)
+    speed_observations.to_csv(speed_observations_path, index=False)
+    with parameters_path.open("w", encoding="utf-8") as handle:
+        json.dump(msd_parameters, handle, indent=2)
+
+    cv2.imwrite(str(representative_path), representative_image)
+    trajectory_overlay = render_trajectory_overlay(
+        representative_image,
+        track_rows,
+        min_track_length=min_track_length,
+        max_tracks=max_tracks,
+    )
+    cv2.imwrite(str(trajectory_path), trajectory_overlay)
+    save_msd_summary_plot(msd_summary, error_display, str(msd_plot_path))
+
+    return {
+        "output_dir": str(target_dir),
+        "per_frame_detections_csv": str(detections_path),
+        "tracks_csv": str(tracks_path),
+        "per_track_msd_csv": str(per_track_msd_path),
+        "msd_summary_csv": str(msd_summary_path),
+        "speed_observations_csv": str(speed_observations_path),
+        "msd_parameters_json": str(parameters_path),
+        "representative_detections_png": str(representative_path),
+        "trajectory_overlay_png": str(trajectory_path),
+        "msd_plot_png": str(msd_plot_path),
+    }
