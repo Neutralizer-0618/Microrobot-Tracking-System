@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -42,10 +43,11 @@ from micromotor_tracker.utils.config import (
     TrackingConfig,
     serialize_parameters,
 )
+from micromotor_tracker.utils.i18n import translate
 from micromotor_tracker.utils.geometry import Box, line_from_canvas_object, rect_from_canvas_object
 
 
-st.set_page_config(page_title="MicroMotorTracker-AI", layout="wide")
+st.set_page_config(page_title="Microrobot Tracking System", layout="wide")
 
 CALIBRATION_COLOR = "#ff006e"
 ROI_COLOR = "#3a86ff"
@@ -56,6 +58,11 @@ MSD_CONDITIONS = {
     "active": "Active algae condition",
     "static": "Static/no-algae control",
 }
+
+
+# Streamlit reruns this script on language changes. Bind the viewer's language
+# for this render so callbacks can format options outside the script context.
+tr = partial(translate, language=st.session_state.get("ui_language", "English"))
 
 
 def init_state() -> None:
@@ -560,51 +567,51 @@ def load_msd_video(uploaded_file, condition: str) -> None:
 
 
 def render_tracking_workspace() -> None:
-    st.subheader("Microrobot Tracking")
+    st.subheader(tr("Microrobot Tracking"))
     st.write(
-        "Local workflow for microscopy video loading, calibration, example-guided detection, multi-object tracking, motility analysis, and export."
+        tr("Calibrate the scale, mark examples, and track multiple objects across frames. Review the motion statistics before exporting.")
     )
 
-    uploaded_file = st.file_uploader("Load video", type=["mp4", "avi", "mov", "tif", "tiff"], key="tracking_uploader")
+    uploaded_file = st.file_uploader(tr("Load video"), type=["mp4", "avi", "mov", "tif", "tiff"], key="tracking_uploader")
     load_tracking_video(uploaded_file)
 
     video_source = st.session_state["video_source"]
     if video_source is None:
-        st.info("Load a microscopy video or TIFF stack to begin.")
+        st.info(tr("Load a microscopy video or TIFF stack to begin."))
         return
 
     metadata = video_source.metadata
     default_fps = float(metadata.fps if metadata.fps_reliable and metadata.fps > 0 else 30.0)
-    fps_value = st.number_input("Frame rate (fps)", min_value=0.1, value=default_fps, step=0.1, key="tracking_fps")
-    frame_index = st.slider("Frame navigation", 0, max(metadata.frame_count - 1, 0), 0, 1, key="tracking_frame_index")
+    fps_value = st.number_input(tr("Frame rate (fps)"), min_value=0.1, value=default_fps, step=0.1, key="tracking_fps")
+    frame_index = st.slider(tr("Frame navigation"), 0, max(metadata.frame_count - 1, 0), 0, 1, key="tracking_frame_index")
     frame = video_source.get_frame(frame_index)
 
     if not metadata.fps_reliable:
-        st.warning("The file FPS was unavailable or unreliable. Please confirm the manual FPS value above before analysis.")
+        st.warning(tr("The file FPS was unavailable or unreliable. Please confirm the manual FPS value above before analysis."))
 
     info_cols = st.columns(5)
-    info_cols[0].metric("Frames", metadata.frame_count)
-    info_cols[1].metric("FPS", f"{fps_value:.2f}")
-    info_cols[2].metric("Duration", f"{metadata.frame_count / fps_value:.2f} s")
-    info_cols[3].metric("Width", metadata.width)
-    info_cols[4].metric("Height", metadata.height)
+    info_cols[0].metric(tr("Frames"), metadata.frame_count)
+    info_cols[1].metric(tr("FPS"), f"{fps_value:.2f}")
+    info_cols[2].metric(tr("Duration"), f"{metadata.frame_count / fps_value:.2f} s")
+    info_cols[3].metric(tr("Width"), metadata.width)
+    info_cols[4].metric(tr("Height"), metadata.height)
 
     toolbar_cols = st.columns(5)
-    if toolbar_cols[0].button("Inspect", key="tracking_mode_inspect"):
+    if toolbar_cols[0].button(tr("Inspect"), key="tracking_mode_inspect"):
         set_annotation_mode("inspect")
-    if toolbar_cols[1].button("Set fps and calibration", key="tracking_mode_calibration"):
+    if toolbar_cols[1].button(tr("Set fps and calibration"), key="tracking_mode_calibration"):
         set_annotation_mode("calibration")
-    if toolbar_cols[2].button("Select ROI", key="tracking_mode_roi"):
+    if toolbar_cols[2].button(tr("Select ROI"), key="tracking_mode_roi"):
         set_annotation_mode("roi")
-    if toolbar_cols[3].button("Select positive", key="tracking_mode_positive"):
+    if toolbar_cols[3].button(tr("Select positive"), key="tracking_mode_positive"):
         set_annotation_mode("positive")
-    if toolbar_cols[4].button("Select negative", key="tracking_mode_negative"):
+    if toolbar_cols[4].button(tr("Select negative"), key="tracking_mode_negative"):
         set_annotation_mode("negative")
 
     annotation_mode = st.session_state["annotation_mode"]
     drawing_mode, stroke_color, mode_message = mode_config(annotation_mode)
-    st.caption(f"Current mode: `{annotation_mode}`")
-    st.caption(mode_message)
+    st.caption(tr("Current mode: `{}`", tr(str(annotation_mode))))
+    st.caption(tr(mode_message))
 
     background_frame = overlay_saved_annotations(frame, frame_index, exclude_mode=annotation_mode if annotation_mode != "inspect" else None)
     canvas_image, canvas_scale_x, canvas_scale_y = scale_frame_for_canvas(background_frame)
@@ -655,68 +662,67 @@ def render_tracking_workspace() -> None:
     panel = st.container(border=True)
     with panel:
         if annotation_mode == "calibration":
-            st.subheader("Set fps and calibration")
+            st.subheader(tr("Set fps and calibration"))
             calibration_cols = st.columns([1, 1, 2])
             with calibration_cols[0]:
-                real_length_um = st.number_input("Real-world line length (um)", min_value=0.01, value=10.0, step=0.1, key="tracking_real_length_um")
+                real_length_um = st.number_input(tr("Real-world line length (um)"), min_value=0.01, value=10.0, step=0.1, key="tracking_real_length_um")
             with calibration_cols[1]:
-                if st.button("Save calibration from frame", key="tracking_save_calibration"):
+                if st.button(tr("Save calibration from frame"), key="tracking_save_calibration"):
                     parsed_lines = parse_mode_lines_from_json(current_canvas_json, canvas_scale_x, canvas_scale_y)
                     if not parsed_lines:
-                        st.error("Draw a calibration line on the current frame first.")
+                        st.error(tr("Draw a calibration line on the current frame first."))
                     else:
                         line = parsed_lines[-1]
                         st.session_state["calibration"] = compute_calibration(line[0], line[1], real_length_um)
                         st.session_state["calibration_frame_index"] = frame_index
                         clear_canvas_drawings("calibration", frame_index)
                         bump_canvas_revision()
-                        st.success("Calibration saved for the full video.")
+                        st.success(tr("Calibration saved for the full video."))
             with calibration_cols[2]:
                 calibration = st.session_state["calibration"]
                 if calibration is not None:
                     st.caption(
-                        f"Saved calibration: {calibration.micron_per_pixel:.6f} um/px, "
-                        f"real length {calibration.real_length_um:.2f} um, frame {st.session_state['calibration_frame_index']}"
+                        tr("Saved calibration: {:.6f} um/px, real length {:.2f} um, frame {}", calibration.micron_per_pixel, calibration.real_length_um, st.session_state['calibration_frame_index'])
                     )
                 else:
-                    st.caption("No calibration saved yet.")
+                    st.caption(tr("No calibration saved yet."))
 
         elif annotation_mode == "roi":
-            st.subheader("Select ROI")
+            st.subheader(tr("Select ROI"))
             roi_cols = st.columns([1, 1, 2])
             with roi_cols[0]:
-                if st.button("Save ROI from frame", key="tracking_save_roi"):
+                if st.button(tr("Save ROI from frame"), key="tracking_save_roi"):
                     parsed_boxes = parse_mode_rectangles_from_json(current_canvas_json, frame.shape, canvas_scale_x, canvas_scale_y)
                     if not parsed_boxes:
-                        st.error("Draw an ROI rectangle on the current frame first.")
+                        st.error(tr("Draw an ROI rectangle on the current frame first."))
                     else:
                         st.session_state["roi_box"] = parsed_boxes[-1]
                         st.session_state["roi_frame_index"] = frame_index
                         clear_canvas_drawings("roi", frame_index)
                         bump_canvas_revision()
                         reset_analysis_state()
-                        st.success("ROI saved for the full video.")
+                        st.success(tr("ROI saved for the full video."))
             with roi_cols[1]:
-                if st.button("Clear ROI", key="tracking_clear_roi"):
+                if st.button(tr("Clear ROI"), key="tracking_clear_roi"):
                     st.session_state["roi_box"] = None
                     st.session_state["roi_frame_index"] = None
                     clear_canvas_drawings("roi")
                     bump_canvas_revision()
                     reset_analysis_state()
-                    st.success("ROI cleared.")
+                    st.success(tr("ROI cleared."))
             with roi_cols[2]:
                 if st.session_state["roi_box"] is not None:
                     x, y, w, h = st.session_state["roi_box"]
-                    st.caption(f"Saved ROI: x={x}, y={y}, width={w}, height={h}, frame {st.session_state['roi_frame_index']}")
+                    st.caption(tr("Saved ROI: x={}, y={}, width={}, height={}, frame {}", x, y, w, h, st.session_state['roi_frame_index']))
                 else:
-                    st.caption("No ROI saved yet.")
+                    st.caption(tr("No ROI saved yet."))
 
         elif annotation_mode == "positive":
-            st.subheader("Select Positive Examples")
+            st.subheader(tr("Select Positive Examples"))
             sample_cols = st.columns(4)
             with sample_cols[0]:
-                st.caption(f"Current frame positive boxes: {len(current_positive)}")
-                if st.button("Clear current positive", key="tracking_clear_positive_current"):
+                st.caption(tr("Current frame positive boxes: {}", len(current_positive)))
+                if st.button(tr("Clear current positive"), key="tracking_clear_positive_current"):
                     st.session_state["positive_boxes_by_frame"][frame_index] = []
                     st.session_state["classifier"] = None
                     st.session_state["classifier_summary"] = None
@@ -724,8 +730,8 @@ def render_tracking_workspace() -> None:
                     bump_canvas_revision()
                     reset_analysis_state()
             with sample_cols[1]:
-                st.caption(f"All positive boxes: {total_positive}")
-                if st.button("Clear all positive", key="tracking_clear_positive_all"):
+                st.caption(tr("All positive boxes: {}", total_positive))
+                if st.button(tr("Clear all positive"), key="tracking_clear_positive_all"):
                     st.session_state["positive_boxes_by_frame"] = {}
                     st.session_state["classifier"] = None
                     st.session_state["classifier_summary"] = None
@@ -733,9 +739,9 @@ def render_tracking_workspace() -> None:
                     bump_canvas_revision()
                     reset_analysis_state()
             with sample_cols[2]:
-                st.caption("Current positive annotations are preserved as raw canvas state.")
+                st.caption(tr("Current positive annotations are preserved as raw canvas state."))
             with sample_cols[3]:
-                if st.button("Estimate object model", key="tracking_fit_classifier_positive"):
+                if st.button(tr("Estimate object model"), key="tracking_fit_classifier_positive"):
                     try:
                         classifier = InteractiveClassifier()
                         labeled_samples = collect_labeled_samples(
@@ -747,16 +753,16 @@ def render_tracking_workspace() -> None:
                         st.session_state["classifier"] = classifier
                         st.session_state["classifier_summary"] = summary
                         reset_analysis_state()
-                        st.success("Interactive classifier updated from the annotated boxes across frames.")
+                        st.success(tr("Interactive classifier updated from the annotated boxes across frames."))
                     except Exception as exc:
-                        st.error(str(exc))
+                        st.error(tr(str(exc)))
 
         elif annotation_mode == "negative":
-            st.subheader("Select Negative Examples")
+            st.subheader(tr("Select Negative Examples"))
             sample_cols = st.columns(4)
             with sample_cols[0]:
-                st.caption(f"Current frame negative boxes: {len(current_negative)}")
-                if st.button("Clear current negative", key="tracking_clear_negative_current"):
+                st.caption(tr("Current frame negative boxes: {}", len(current_negative)))
+                if st.button(tr("Clear current negative"), key="tracking_clear_negative_current"):
                     st.session_state["negative_boxes_by_frame"][frame_index] = []
                     st.session_state["classifier"] = None
                     st.session_state["classifier_summary"] = None
@@ -764,8 +770,8 @@ def render_tracking_workspace() -> None:
                     bump_canvas_revision()
                     reset_analysis_state()
             with sample_cols[1]:
-                st.caption(f"All negative boxes: {total_negative}")
-                if st.button("Clear all negative", key="tracking_clear_negative_all"):
+                st.caption(tr("All negative boxes: {}", total_negative))
+                if st.button(tr("Clear all negative"), key="tracking_clear_negative_all"):
                     st.session_state["negative_boxes_by_frame"] = {}
                     st.session_state["classifier"] = None
                     st.session_state["classifier_summary"] = None
@@ -773,9 +779,9 @@ def render_tracking_workspace() -> None:
                     bump_canvas_revision()
                     reset_analysis_state()
             with sample_cols[2]:
-                st.caption("Negative annotations share the same preserved raw canvas behavior.")
+                st.caption(tr("Negative annotations share the same preserved raw canvas behavior."))
             with sample_cols[3]:
-                if st.button("Estimate object model", key="tracking_fit_classifier_negative"):
+                if st.button(tr("Estimate object model"), key="tracking_fit_classifier_negative"):
                     try:
                         classifier = InteractiveClassifier()
                         labeled_samples = collect_labeled_samples(
@@ -787,30 +793,30 @@ def render_tracking_workspace() -> None:
                         st.session_state["classifier"] = classifier
                         st.session_state["classifier_summary"] = summary
                         reset_analysis_state()
-                        st.success("Interactive classifier updated from the annotated boxes across frames.")
+                        st.success(tr("Interactive classifier updated from the annotated boxes across frames."))
                     except Exception as exc:
-                        st.error(str(exc))
+                        st.error(tr(str(exc)))
 
         else:
-            st.subheader("Inspect")
+            st.subheader(tr("Inspect"))
             status_cols = st.columns(4)
-            status_cols[0].metric("Calibration", "Saved" if st.session_state["calibration"] is not None else "Missing")
-            status_cols[1].metric("ROI", "Saved" if st.session_state["roi_box"] is not None else "Off")
-            status_cols[2].metric("Positive Boxes", total_positive)
-            status_cols[3].metric("Negative Boxes", total_negative)
+            status_cols[0].metric(tr("Calibration"), tr("Saved") if st.session_state["calibration"] is not None else tr("Missing"))
+            status_cols[1].metric(tr("ROI"), tr("Saved") if st.session_state["roi_box"] is not None else tr("Off"))
+            status_cols[2].metric(tr("Positive Boxes"), total_positive)
+            status_cols[3].metric(tr("Negative Boxes"), total_negative)
 
             if st.session_state["classifier_summary"] is not None:
-                with st.expander("Classifier summary", expanded=False):
+                with st.expander(tr("Classifier summary"), expanded=False):
                     st.json(st.session_state["classifier_summary"])
 
-            st.subheader("Analysis frame range")
+            st.subheader(tr("Analysis frame range"))
             range_cols = st.columns(3)
             analysis_frame_start = int(
-                range_cols[0].number_input("Start frame", min_value=0, max_value=max(metadata.frame_count - 1, 0), value=0, step=1, key="tracking_analysis_frame_start")
+                range_cols[0].number_input(tr("Start frame"), min_value=0, max_value=max(metadata.frame_count - 1, 0), value=0, step=1, key="tracking_analysis_frame_start")
             )
             analysis_frame_end = int(
                 range_cols[1].number_input(
-                    "End frame",
+                    tr("End frame"),
                     min_value=analysis_frame_start,
                     max_value=max(metadata.frame_count - 1, analysis_frame_start),
                     value=max(metadata.frame_count - 1, analysis_frame_start),
@@ -819,27 +825,27 @@ def render_tracking_workspace() -> None:
                 )
             )
             range_cols[2].caption(
-                f"Only frames {analysis_frame_start} to {analysis_frame_end} will be used for detection, tracking, speed analysis, and export."
+                tr("Only frames {} to {} will be used for detection, tracking, speed analysis, and export.", analysis_frame_start, analysis_frame_end)
             )
 
-            st.subheader("Configure detection parameters")
+            st.subheader(tr("Configure detection parameters"))
             det_cols = st.columns(4)
-            threshold_method = det_cols[0].selectbox("Threshold method", ["otsu", "adaptive", "manual"], key="tracking_threshold_method")
-            manual_threshold = det_cols[1].slider("Manual threshold", 0, 255, 128, key="tracking_manual_threshold")
-            min_area = det_cols[2].number_input("Min area", min_value=1.0, value=20.0, step=1.0, key="tracking_min_area")
-            max_area = det_cols[3].number_input("Max area", min_value=2.0, value=5000.0, step=10.0, key="tracking_max_area")
+            threshold_method = det_cols[0].selectbox(tr("Threshold method"), ["otsu", "adaptive", "manual"], format_func=tr, key="tracking_threshold_method")
+            manual_threshold = det_cols[1].slider(tr("Manual threshold"), 0, 255, 128, key="tracking_manual_threshold")
+            min_area = det_cols[2].number_input(tr("Min area"), min_value=1.0, value=20.0, step=1.0, key="tracking_min_area")
+            max_area = det_cols[3].number_input(tr("Max area"), min_value=2.0, value=5000.0, step=10.0, key="tracking_max_area")
 
             det_cols2 = st.columns(4)
-            blur_kernel = det_cols2[0].slider("Blur kernel", 1, 31, 5, step=2, key="tracking_blur_kernel")
-            bg_sub = det_cols2[1].checkbox("Background subtraction", value=True, key="tracking_bg_sub")
-            min_circularity = det_cols2[2].slider("Min circularity", 0.0, 1.5, 0.05, 0.01, key="tracking_min_circularity")
-            max_circularity = det_cols2[3].slider("Max circularity", 0.1, 2.0, 1.5, 0.01, key="tracking_max_circularity")
+            blur_kernel = det_cols2[0].slider(tr("Blur kernel"), 1, 31, 5, step=2, key="tracking_blur_kernel")
+            bg_sub = det_cols2[1].checkbox(tr("Background subtraction"), value=True, key="tracking_bg_sub")
+            min_circularity = det_cols2[2].slider(tr("Min circularity"), 0.0, 1.5, 0.05, 0.01, key="tracking_min_circularity")
+            max_circularity = det_cols2[3].slider(tr("Max circularity"), 0.1, 2.0, 1.5, 0.01, key="tracking_max_circularity")
 
             det_cols3 = st.columns(4)
-            min_aspect_ratio = det_cols3[0].number_input("Min aspect ratio", min_value=0.05, value=0.2, step=0.05, key="tracking_min_aspect_ratio")
-            max_aspect_ratio = det_cols3[1].number_input("Max aspect ratio", min_value=0.1, value=5.0, step=0.1, key="tracking_max_aspect_ratio")
-            min_confidence = det_cols3[2].slider("Min confidence", 0.0, 1.0, 0.2, 0.01, key="tracking_min_confidence")
-            adaptive_block_size = det_cols3[3].slider("Adaptive block size", 3, 101, 31, step=2, key="tracking_adaptive_block_size")
+            min_aspect_ratio = det_cols3[0].number_input(tr("Min aspect ratio"), min_value=0.05, value=0.2, step=0.05, key="tracking_min_aspect_ratio")
+            max_aspect_ratio = det_cols3[1].number_input(tr("Max aspect ratio"), min_value=0.1, value=5.0, step=0.1, key="tracking_max_aspect_ratio")
+            min_confidence = det_cols3[2].slider(tr("Min confidence"), 0.0, 1.0, 0.2, 0.01, key="tracking_min_confidence")
+            adaptive_block_size = det_cols3[3].slider(tr("Adaptive block size"), 3, 101, 31, step=2, key="tracking_adaptive_block_size")
 
             detection_config = DetectionConfig(
                 threshold_method=threshold_method,
@@ -858,11 +864,11 @@ def render_tracking_workspace() -> None:
                 min_confidence=min_confidence,
             )
 
-            if st.button("Run detection", type="primary", key="tracking_run_detection"):
-                progress_bar = st.progress(0.0, text="Running detection...")
+            if st.button(tr("Run detection"), type="primary", key="tracking_run_detection"):
+                progress_bar = st.progress(0.0, text=tr("Running detection..."))
 
                 def update_progress(current: int, total: int) -> None:
-                    progress_bar.progress(min(current / max(total, 1), 1.0), text=f"Running detection... {current}/{total} frames")
+                    progress_bar.progress(min(current / max(total, 1), 1.0), text=tr("Running detection... {}/{} frames", current, total))
 
                 try:
                     detections = run_detection(
@@ -881,28 +887,28 @@ def render_tracking_workspace() -> None:
                     st.session_state["speed_table"] = pd.DataFrame()
                     st.session_state["population_summary"] = pd.DataFrame()
                     progress_bar.empty()
-                    st.success(f"Detection complete: {len(detections)} detections.")
+                    st.success(tr("Detection complete: {} detections.", len(detections)))
                 except Exception as exc:
                     progress_bar.empty()
-                    st.error(f"Detection failed: {exc}")
+                    st.error(tr("Detection failed: {}", tr(str(exc))))
 
             detections = st.session_state["detections"]
             if not detections.empty:
                 frame_detections = detections[detections["frame"] == frame_index]
-                with st.expander("Detection review", expanded=False):
+                with st.expander(tr("Detection review"), expanded=False):
                     st.image(
                         cv2.cvtColor(draw_detection_overlay(frame, frame_detections, roi_box=st.session_state["roi_box"]), cv2.COLOR_BGR2RGB),
-                        caption="Detection overlay",
+                        caption=tr("Detection overlay"),
                         use_container_width=True,
                     )
                     st.dataframe(frame_detections.head(50), use_container_width=True)
 
-            st.subheader("Run tracking")
+            st.subheader(tr("Run tracking"))
             track_cols = st.columns(4)
-            max_link_distance = track_cols[0].number_input("Max linking distance (px)", min_value=1.0, value=40.0, step=1.0, key="tracking_max_link_distance")
-            max_frame_gap = track_cols[1].number_input("Max frame gap", min_value=0, value=3, step=1, key="tracking_max_frame_gap")
-            min_track_length = track_cols[2].number_input("Min track length", min_value=2, value=5, step=1, key="tracking_min_track_length")
-            low_conf_threshold = track_cols[3].slider("Low-confidence track threshold", 0.0, 1.0, 0.45, 0.01, key="tracking_low_conf_threshold")
+            max_link_distance = track_cols[0].number_input(tr("Max linking distance (px)"), min_value=1.0, value=40.0, step=1.0, key="tracking_max_link_distance")
+            max_frame_gap = track_cols[1].number_input(tr("Max frame gap"), min_value=0, value=3, step=1, key="tracking_max_frame_gap")
+            min_track_length = track_cols[2].number_input(tr("Min track length"), min_value=2, value=5, step=1, key="tracking_min_track_length")
+            low_conf_threshold = track_cols[3].slider(tr("Low-confidence track threshold"), 0.0, 1.0, 0.45, 0.01, key="tracking_low_conf_threshold")
 
             tracking_config = TrackingConfig(
                 max_link_distance=max_link_distance,
@@ -914,14 +920,14 @@ def render_tracking_workspace() -> None:
             )
 
             analysis_cols = st.columns(4)
-            speed_window_frames = int(analysis_cols[0].number_input("Speed window (frames)", min_value=2, value=20, step=1, key="tracking_speed_window_frames"))
-            motility_speed_threshold = analysis_cols[1].number_input("Motility threshold (um/s)", min_value=0.0, value=10.0, step=0.1, key="tracking_motility_speed_threshold")
-            speed_bin_min = float(analysis_cols[2].number_input("Speed bin lower (um/s)", value=0.0, step=1.0, key="tracking_speed_bin_min"))
-            speed_bin_width = float(analysis_cols[3].number_input("Speed bin width (um/s)", min_value=0.1, value=10.0, step=1.0, key="tracking_speed_bin_width"))
+            speed_window_frames = int(analysis_cols[0].number_input(tr("Speed window (frames)"), min_value=2, value=20, step=1, key="tracking_speed_window_frames"))
+            motility_speed_threshold = analysis_cols[1].number_input(tr("Motility threshold (um/s)"), min_value=0.0, value=10.0, step=0.1, key="tracking_motility_speed_threshold")
+            speed_bin_min = float(analysis_cols[2].number_input(tr("Speed bin lower (um/s)"), value=0.0, step=1.0, key="tracking_speed_bin_min"))
+            speed_bin_width = float(analysis_cols[3].number_input(tr("Speed bin width (um/s)"), min_value=0.1, value=10.0, step=1.0, key="tracking_speed_bin_width"))
             analysis_cols2 = st.columns(2)
             speed_bin_max = float(
                 analysis_cols2[0].number_input(
-                    "Speed bin upper (um/s)",
+                    tr("Speed bin upper (um/s)"),
                     min_value=speed_bin_min + speed_bin_width,
                     value=50.0,
                     step=1.0,
@@ -929,7 +935,7 @@ def render_tracking_workspace() -> None:
                 )
             )
             analysis_cols2[1].caption(
-                "Speed is measured in non-overlapping frame windows. By default, each 20-frame segment contributes one speed value; leftover segments shorter than the window are ignored."
+                tr("Speed is measured in separate windows of 20 frames by default. Incomplete windows at the end are skipped.")
             )
 
             analysis_config = AnalysisConfig(
@@ -944,9 +950,9 @@ def render_tracking_workspace() -> None:
                 motility_speed_threshold_um_s=motility_speed_threshold,
             )
 
-            if st.button("Run tracking and motility analysis", key="tracking_run_tracking"):
+            if st.button(tr("Run tracking and motility analysis"), key="tracking_run_tracking"):
                 if detections.empty:
-                    st.error("Run detection first.")
+                    st.error(tr("Run detection first."))
                 else:
                     try:
                         track_rows, track_meta = run_tracking(detections, tracking_config)
@@ -965,17 +971,16 @@ def render_tracking_workspace() -> None:
                         st.session_state["speed_table"] = speed_table
                         st.session_state["population_summary"] = population_summary
                         st.success(
-                            f"Tracking complete: {track_stats['track_id'].nunique() if not track_stats.empty else 0} valid tracks, "
-                            f"{len(speed_table)} valid speed measurements."
+                            tr("Tracking complete: {} valid tracks, {} valid speed measurements.", track_stats['track_id'].nunique() if not track_stats.empty else 0, len(speed_table))
                         )
                     except Exception as exc:
-                        st.error(f"Tracking failed: {exc}")
+                        st.error(tr("Tracking failed: {}", tr(str(exc))))
 
             track_rows = st.session_state["track_rows"]
             track_stats = st.session_state["track_stats"]
             population_summary = st.session_state["population_summary"]
 
-            st.subheader("Results")
+            st.subheader(tr("Results"))
             if not track_rows.empty:
                 speed_distribution = build_speed_distribution_table(
                     st.session_state["speed_table"],
@@ -989,15 +994,15 @@ def render_tracking_workspace() -> None:
                 speed_variance = float(population_summary.loc[0, "speed_variance_um_s"]) if not population_summary.empty else float("nan")
 
                 summary_cols = st.columns(3)
-                summary_cols[0].metric("Speed measurements", total_measurements)
+                summary_cols[0].metric(tr("Speed measurements"), total_measurements)
                 summary_cols[1].metric(
-                    "Motility ratio (%)",
+                    tr("Motility ratio (%)"),
                     f"{population_summary.loc[0, 'motility_ratio_pct']:.2f}"
                     if not population_summary.empty and pd.notna(population_summary.loc[0, "motility_ratio_pct"])
                     else "N/A",
                 )
                 summary_cols[2].metric(
-                    "Mean speed +/- variance (um/s)",
+                    tr("Mean speed +/- variance (um/s)"),
                     f"{mean_speed:.2f} +/- {speed_variance:.2f}" if pd.notna(mean_speed) and pd.notna(speed_variance) else "N/A",
                 )
 
@@ -1007,9 +1012,9 @@ def render_tracking_workspace() -> None:
                 with chart_cols[1]:
                     st.pyplot(create_motility_ratio_figure(motile_measurements, total_measurements), use_container_width=True)
 
-                st.subheader("Filter By Mean Velocity")
+                st.subheader(tr("Filter By Mean Velocity"))
                 if "mean_speed_um_s" not in track_stats or track_stats["mean_speed_um_s"].dropna().empty:
-                    st.info("Mean velocity filtering is available after calibration provides speeds in um/s.")
+                    st.info(tr("Mean velocity filtering is available after calibration provides speeds in um/s."))
                 else:
                     mean_speed_series = track_stats["mean_speed_um_s"].dropna()
                     default_filter_min = float(mean_speed_series.min())
@@ -1017,7 +1022,7 @@ def render_tracking_workspace() -> None:
                     filter_cols = st.columns(3)
                     mean_velocity_filter_min = float(
                         filter_cols[0].number_input(
-                            "Mean velocity min (um/s)",
+                            tr("Mean velocity min (um/s)"),
                             min_value=default_filter_min,
                             max_value=default_filter_max,
                             value=default_filter_min,
@@ -1027,7 +1032,7 @@ def render_tracking_workspace() -> None:
                     )
                     mean_velocity_filter_max = float(
                         filter_cols[1].number_input(
-                            "Mean velocity max (um/s)",
+                            tr("Mean velocity max (um/s)"),
                             min_value=mean_velocity_filter_min,
                             max_value=default_filter_max,
                             value=default_filter_max,
@@ -1036,7 +1041,7 @@ def render_tracking_workspace() -> None:
                         )
                     )
                     filter_cols[2].caption(
-                        f"Showing tracks whose mean velocity falls between {mean_velocity_filter_min:.2f} and {mean_velocity_filter_max:.2f} um/s."
+                        tr("Showing tracks whose mean velocity falls between {:.2f} and {:.2f} um/s.", mean_velocity_filter_min, mean_velocity_filter_max)
                     )
 
                     filtered_track_stats, filtered_track_rows, filtered_speed_table = filter_results_by_mean_speed(
@@ -1054,46 +1059,46 @@ def render_tracking_workspace() -> None:
                     )
 
                     if filtered_track_stats.empty:
-                        st.warning("No tracks fall within the selected mean velocity range.")
+                        st.warning(tr("No tracks fall within the selected mean velocity range."))
                     else:
                         filtered_summary_cols = st.columns(3)
-                        filtered_summary_cols[0].metric("Filtered tracks", int(filtered_track_stats["track_id"].nunique()))
-                        filtered_summary_cols[1].metric("Filtered speed measurements", int(len(filtered_speed_table)))
+                        filtered_summary_cols[0].metric(tr("Filtered tracks"), int(filtered_track_stats["track_id"].nunique()))
+                        filtered_summary_cols[1].metric(tr("Filtered speed measurements"), int(len(filtered_speed_table)))
                         filtered_summary_cols[2].metric(
-                            "Filtered mean speed (um/s)",
+                            tr("Filtered mean speed (um/s)"),
                             f"{filtered_population_summary.loc[0, 'mean_speed_um_s']:.2f}"
                             if not filtered_population_summary.empty and pd.notna(filtered_population_summary.loc[0, "mean_speed_um_s"])
                             else "N/A",
                         )
 
-                        with st.expander("Filtered mean velocity results", expanded=False):
+                        with st.expander(tr("Filtered mean velocity results"), expanded=False):
                             st.image(
                                 cv2.cvtColor(draw_track_overlay(frame, filtered_track_rows, frame_index, roi_box=st.session_state["roi_box"]), cv2.COLOR_BGR2RGB),
-                                caption="Filtered track overlay",
+                                caption=tr("Filtered track overlay"),
                                 use_container_width=True,
                             )
                             st.dataframe(filtered_track_stats, use_container_width=True)
                             st.dataframe(filtered_speed_table, use_container_width=True)
                             st.dataframe(filtered_population_summary, use_container_width=True)
 
-                with st.expander("Track overlay and detailed tables", expanded=False):
+                with st.expander(tr("Track overlay and detailed tables"), expanded=False):
                     st.image(
                         cv2.cvtColor(draw_track_overlay(frame, track_rows, frame_index, roi_box=st.session_state["roi_box"]), cv2.COLOR_BGR2RGB),
-                        caption="Track overlay",
+                        caption=tr("Track overlay"),
                         use_container_width=True,
                     )
                     st.dataframe(track_stats, use_container_width=True)
                     st.dataframe(st.session_state["speed_table"], use_container_width=True)
                     st.dataframe(population_summary, use_container_width=True)
             else:
-                st.info("No tracks available yet.")
+                st.info(tr("No tracks available yet."))
 
-            st.subheader("Export results")
+            st.subheader(tr("Export results"))
             default_output_dir = str((Path(__file__).resolve().parents[1] / "outputs").resolve())
-            output_dir = st.text_input("Output base folder", value=default_output_dir, key="tracking_output_dir")
-            if st.button("Export annotated video, CSV, and plots", key="tracking_export"):
+            output_dir = st.text_input(tr("Output base folder"), value=default_output_dir, key="tracking_output_dir")
+            if st.button(tr("Export annotated video, CSV, and plots"), key="tracking_export"):
                 if track_rows.empty or track_stats.empty:
-                    st.error("Run tracking first so there is something to export.")
+                    st.error(tr("Run tracking first so there is something to export."))
                 else:
                     calibration_obj = st.session_state["calibration"]
                     calibration_config = (
@@ -1141,12 +1146,12 @@ def render_tracking_workspace() -> None:
                             speed_bin_width_um_s=analysis_config.speed_bin_width_um_s,
                         )
                         st.session_state["export_paths"] = export_paths
-                        st.success(f"Results exported to {export_paths['output_dir']}")
+                        st.success(tr("Results exported to {}", export_paths['output_dir']))
                     except Exception as exc:
-                        st.error(f"Export failed: {exc}")
+                        st.error(tr("Export failed: {}", tr(str(exc))))
 
     if st.session_state["export_paths"] is not None:
-        with st.expander("Exported file paths", expanded=False):
+        with st.expander(tr("Exported file paths"), expanded=False):
             st.json(st.session_state["export_paths"])
 
 
@@ -1166,24 +1171,24 @@ def render_msd_annotation_panel(
     current_negative = st.session_state[f"{prefix}negative_boxes_by_frame"].get(frame_index, [])
     total_positive = sum(len(boxes) for boxes in st.session_state[f"{prefix}positive_boxes_by_frame"].values())
     total_negative = sum(len(boxes) for boxes in st.session_state[f"{prefix}negative_boxes_by_frame"].values())
-    label = MSD_CONDITIONS[condition]
+    label = tr(MSD_CONDITIONS[condition])
 
     if annotation_mode == "calibration":
-        st.subheader(f"{label}: calibration")
+        st.subheader(tr("{}: calibration", label))
         calibration_cols = st.columns([1, 1, 2])
         with calibration_cols[0]:
             real_length_um = st.number_input(
-                "Real-world line length (um)",
+                tr("Real-world line length (um)"),
                 min_value=0.01,
                 value=10.0,
                 step=0.1,
                 key=f"{prefix}real_length_um",
             )
         with calibration_cols[1]:
-            if st.button("Save calibration from frame", key=f"{prefix}save_calibration"):
+            if st.button(tr("Save calibration from frame"), key=f"{prefix}save_calibration"):
                 parsed_lines = parse_mode_lines_from_json(current_canvas_json, canvas_scale_x, canvas_scale_y)
                 if not parsed_lines:
-                    st.error("Draw a calibration line on the current frame first.")
+                    st.error(tr("Draw a calibration line on the current frame first."))
                 else:
                     line = parsed_lines[-1]
                     st.session_state[f"{prefix}calibration"] = compute_calibration(line[0], line[1], real_length_um)
@@ -1191,53 +1196,52 @@ def render_msd_annotation_panel(
                     clear_msd_canvas_drawings(prefix, "calibration", frame_index)
                     bump_msd_canvas_revision(prefix)
                     reset_msd_results_state()
-                    st.success("Calibration saved for this condition.")
+                    st.success(tr("Calibration saved for this condition."))
         with calibration_cols[2]:
             calibration = st.session_state[f"{prefix}calibration"]
             if calibration is not None:
                 st.caption(
-                    f"Saved calibration: {calibration.micron_per_pixel:.6f} um/px, "
-                    f"real length {calibration.real_length_um:.2f} um, frame {st.session_state[f'{prefix}calibration_frame_index']}"
+                    tr("Saved calibration: {:.6f} um/px, real length {:.2f} um, frame {}", calibration.micron_per_pixel, calibration.real_length_um, st.session_state[f'{prefix}calibration_frame_index'])
                 )
             else:
-                st.caption("No calibration saved yet.")
+                st.caption(tr("No calibration saved yet."))
 
     elif annotation_mode == "roi":
-        st.subheader(f"{label}: ROI")
+        st.subheader(tr("{}: ROI", label))
         roi_cols = st.columns([1, 1, 2])
         with roi_cols[0]:
-            if st.button("Save ROI from frame", key=f"{prefix}save_roi"):
+            if st.button(tr("Save ROI from frame"), key=f"{prefix}save_roi"):
                 parsed_boxes = parse_mode_rectangles_from_json(current_canvas_json, frame.shape, canvas_scale_x, canvas_scale_y)
                 if not parsed_boxes:
-                    st.error("Draw an ROI rectangle on the current frame first.")
+                    st.error(tr("Draw an ROI rectangle on the current frame first."))
                 else:
                     st.session_state[f"{prefix}roi_box"] = parsed_boxes[-1]
                     st.session_state[f"{prefix}roi_frame_index"] = frame_index
                     clear_msd_canvas_drawings(prefix, "roi", frame_index)
                     bump_msd_canvas_revision(prefix)
                     reset_msd_results_state()
-                    st.success("ROI saved for this condition.")
+                    st.success(tr("ROI saved for this condition."))
         with roi_cols[1]:
-            if st.button("Clear ROI", key=f"{prefix}clear_roi"):
+            if st.button(tr("Clear ROI"), key=f"{prefix}clear_roi"):
                 st.session_state[f"{prefix}roi_box"] = None
                 st.session_state[f"{prefix}roi_frame_index"] = None
                 clear_msd_canvas_drawings(prefix, "roi")
                 bump_msd_canvas_revision(prefix)
                 reset_msd_results_state()
-                st.success("ROI cleared.")
+                st.success(tr("ROI cleared."))
         with roi_cols[2]:
             if st.session_state[f"{prefix}roi_box"] is not None:
                 x, y, w, h = st.session_state[f"{prefix}roi_box"]
-                st.caption(f"Saved ROI: x={x}, y={y}, width={w}, height={h}, frame {st.session_state[f'{prefix}roi_frame_index']}")
+                st.caption(tr("Saved ROI: x={}, y={}, width={}, height={}, frame {}", x, y, w, h, st.session_state[f'{prefix}roi_frame_index']))
             else:
-                st.caption("No ROI saved yet.")
+                st.caption(tr("No ROI saved yet."))
 
     elif annotation_mode == "positive":
-        st.subheader(f"{label}: positive tracer examples")
+        st.subheader(tr("{}: positive tracer examples", label))
         sample_cols = st.columns(4)
         with sample_cols[0]:
-            st.caption(f"Current frame positive boxes: {len(current_positive)}")
-            if st.button("Clear current positive", key=f"{prefix}clear_positive_current"):
+            st.caption(tr("Current frame positive boxes: {}", len(current_positive)))
+            if st.button(tr("Clear current positive"), key=f"{prefix}clear_positive_current"):
                 st.session_state[f"{prefix}positive_boxes_by_frame"][frame_index] = []
                 st.session_state[f"{prefix}classifier"] = None
                 st.session_state[f"{prefix}classifier_summary"] = None
@@ -1245,8 +1249,8 @@ def render_msd_annotation_panel(
                 bump_msd_canvas_revision(prefix)
                 reset_msd_results_state()
         with sample_cols[1]:
-            st.caption(f"All positive boxes: {total_positive}")
-            if st.button("Clear all positive", key=f"{prefix}clear_positive_all"):
+            st.caption(tr("All positive boxes: {}", total_positive))
+            if st.button(tr("Clear all positive"), key=f"{prefix}clear_positive_all"):
                 st.session_state[f"{prefix}positive_boxes_by_frame"] = {}
                 st.session_state[f"{prefix}classifier"] = None
                 st.session_state[f"{prefix}classifier_summary"] = None
@@ -1254,9 +1258,9 @@ def render_msd_annotation_panel(
                 bump_msd_canvas_revision(prefix)
                 reset_msd_results_state()
         with sample_cols[2]:
-            st.caption("Draw orange boxes around diffraction-limited tracer particles.")
+            st.caption(tr("Draw orange boxes around diffraction-limited tracer particles."))
         with sample_cols[3]:
-            if st.button("Estimate tracer model", key=f"{prefix}fit_classifier_positive"):
+            if st.button(tr("Estimate tracer model"), key=f"{prefix}fit_classifier_positive"):
                 try:
                     classifier = InteractiveClassifier()
                     labeled_samples = collect_labeled_samples(
@@ -1268,16 +1272,16 @@ def render_msd_annotation_panel(
                     st.session_state[f"{prefix}classifier"] = classifier
                     st.session_state[f"{prefix}classifier_summary"] = summary
                     reset_msd_results_state()
-                    st.success("Tracer classifier updated from current annotations.")
+                    st.success(tr("Tracer classifier updated from current annotations."))
                 except Exception as exc:
-                    st.error(str(exc))
+                    st.error(tr(str(exc)))
 
     elif annotation_mode == "negative":
-        st.subheader(f"{label}: negative examples")
+        st.subheader(tr("{}: negative examples", label))
         sample_cols = st.columns(4)
         with sample_cols[0]:
-            st.caption(f"Current frame negative boxes: {len(current_negative)}")
-            if st.button("Clear current negative", key=f"{prefix}clear_negative_current"):
+            st.caption(tr("Current frame negative boxes: {}", len(current_negative)))
+            if st.button(tr("Clear current negative"), key=f"{prefix}clear_negative_current"):
                 st.session_state[f"{prefix}negative_boxes_by_frame"][frame_index] = []
                 st.session_state[f"{prefix}classifier"] = None
                 st.session_state[f"{prefix}classifier_summary"] = None
@@ -1285,8 +1289,8 @@ def render_msd_annotation_panel(
                 bump_msd_canvas_revision(prefix)
                 reset_msd_results_state()
         with sample_cols[1]:
-            st.caption(f"All negative boxes: {total_negative}")
-            if st.button("Clear all negative", key=f"{prefix}clear_negative_all"):
+            st.caption(tr("All negative boxes: {}", total_negative))
+            if st.button(tr("Clear all negative"), key=f"{prefix}clear_negative_all"):
                 st.session_state[f"{prefix}negative_boxes_by_frame"] = {}
                 st.session_state[f"{prefix}classifier"] = None
                 st.session_state[f"{prefix}classifier_summary"] = None
@@ -1294,9 +1298,9 @@ def render_msd_annotation_panel(
                 bump_msd_canvas_revision(prefix)
                 reset_msd_results_state()
         with sample_cols[2]:
-            st.caption("Use red boxes for algae, aggregates, debris, and artifacts.")
+            st.caption(tr("Use red boxes for algae, aggregates, debris, and artifacts."))
         with sample_cols[3]:
-            if st.button("Estimate tracer model", key=f"{prefix}fit_classifier_negative"):
+            if st.button(tr("Estimate tracer model"), key=f"{prefix}fit_classifier_negative"):
                 try:
                     classifier = InteractiveClassifier()
                     labeled_samples = collect_labeled_samples(
@@ -1308,19 +1312,19 @@ def render_msd_annotation_panel(
                     st.session_state[f"{prefix}classifier"] = classifier
                     st.session_state[f"{prefix}classifier_summary"] = summary
                     reset_msd_results_state()
-                    st.success("Tracer classifier updated from current annotations.")
+                    st.success(tr("Tracer classifier updated from current annotations."))
                 except Exception as exc:
-                    st.error(str(exc))
+                    st.error(tr(str(exc)))
 
     else:
-        st.subheader(f"{label}: inspect")
+        st.subheader(tr("{}: inspect", label))
         status_cols = st.columns(4)
-        status_cols[0].metric("Calibration", "Saved" if st.session_state[f"{prefix}calibration"] is not None else "Missing")
-        status_cols[1].metric("ROI", "Saved" if st.session_state[f"{prefix}roi_box"] is not None else "Off")
-        status_cols[2].metric("Positive Boxes", total_positive)
-        status_cols[3].metric("Negative Boxes", total_negative)
+        status_cols[0].metric(tr("Calibration"), tr("Saved") if st.session_state[f"{prefix}calibration"] is not None else tr("Missing"))
+        status_cols[1].metric(tr("ROI"), tr("Saved") if st.session_state[f"{prefix}roi_box"] is not None else tr("Off"))
+        status_cols[2].metric(tr("Positive Boxes"), total_positive)
+        status_cols[3].metric(tr("Negative Boxes"), total_negative)
         if st.session_state[f"{prefix}classifier_summary"] is not None:
-            with st.expander("Classifier summary", expanded=False):
+            with st.expander(tr("Classifier summary"), expanded=False):
                 st.json(st.session_state[f"{prefix}classifier_summary"])
 
 
@@ -1385,11 +1389,11 @@ def run_msd_condition_analysis(
 
 
 def render_single_video_msd_workspace() -> None:
-    st.subheader("Single-video MSD")
-    st.write("Load one microscopy video, run particle detection and tracking, then read out MSD curves and data tables directly.")
+    st.subheader(tr("Single-video MSD"))
+    st.write(tr("Load one microscopy video, run particle detection and tracking, then read out MSD curves and data tables directly."))
 
     uploaded_file = st.file_uploader(
-        "MSD video",
+        tr("MSD video"),
         type=["mp4", "avi", "mov", "tif", "tiff"],
         key="msd_single_uploader",
     )
@@ -1398,25 +1402,25 @@ def render_single_video_msd_workspace() -> None:
     prefix = msd_prefix("single")
     video_source = st.session_state[f"{prefix}video_source"]
     if video_source is None:
-        st.info("Load one microscopy video or TIFF stack to begin single-video MSD analysis.")
+        st.info(tr("Load one microscopy video or TIFF stack to begin single-video MSD analysis."))
         return
 
     metadata = video_source.metadata
     default_fps = float(metadata.fps if metadata.fps_reliable and metadata.fps > 0 else st.session_state["msd_single_fps_value"])
 
     setup_cols = st.columns(4)
-    fps_value = setup_cols[0].number_input("FPS", min_value=0.1, value=default_fps, step=0.1, key="msd_single_fps_input")
+    fps_value = setup_cols[0].number_input(tr("FPS"), min_value=0.1, value=default_fps, step=0.1, key="msd_single_fps_input")
     st.session_state["msd_single_fps_value"] = fps_value
     micron_per_pixel_input = setup_cols[1].number_input(
-        "Micron per pixel",
+        tr("Micron per pixel"),
         min_value=0.0,
         value=0.0,
         step=0.01,
         key="msd_single_micron_per_pixel",
-        help="Leave as 0 to report MSD in pixel units.",
+        help=tr("Leave as 0 to report MSD in pixel units."),
     )
     representative_frame_index = setup_cols[2].slider(
-        "Representative frame",
+        tr("Representative frame"),
         0,
         max(metadata.frame_count - 1, 0),
         int(st.session_state["msd_single_representative_frame"]),
@@ -1424,29 +1428,29 @@ def render_single_video_msd_workspace() -> None:
         key="msd_single_representative_slider",
     )
     st.session_state["msd_single_representative_frame"] = representative_frame_index
-    setup_cols[3].metric("Duration", f"{metadata.frame_count / fps_value:.2f} s")
+    setup_cols[3].metric(tr("Duration"), f"{metadata.frame_count / fps_value:.2f} s")
 
     if not metadata.fps_reliable:
-        st.warning("Video FPS metadata was unreliable. Please confirm the manual FPS value before running MSD.")
+        st.warning(tr("Video FPS metadata was unreliable. Please confirm the manual FPS value before running MSD."))
 
     metric_cols = st.columns(4)
-    metric_cols[0].metric("Frames", metadata.frame_count)
-    metric_cols[1].metric("Width", metadata.width)
-    metric_cols[2].metric("Height", metadata.height)
-    metric_cols[3].metric("Unit", "um^2" if micron_per_pixel_input > 0 else "px^2")
+    metric_cols[0].metric(tr("Frames"), metadata.frame_count)
+    metric_cols[1].metric(tr("Width"), metadata.width)
+    metric_cols[2].metric(tr("Height"), metadata.height)
+    metric_cols[3].metric(tr("Unit"), "um^2" if micron_per_pixel_input > 0 else "px^2")
 
     frame = video_source.get_frame(representative_frame_index)
-    st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), caption="Representative frame", use_container_width=True)
+    st.image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), caption=tr("Representative frame"), use_container_width=True)
 
-    with st.expander("Optional ROI and analysis parameters", expanded=True):
-        roi_enabled = st.checkbox("Restrict analysis to ROI", value=False, key="msd_single_roi_enabled")
+    with st.expander(tr("Optional ROI and analysis parameters"), expanded=True):
+        roi_enabled = st.checkbox(tr("Restrict analysis to ROI"), value=False, key="msd_single_roi_enabled")
         roi_box = None
         if roi_enabled:
             roi_cols = st.columns(4)
-            roi_x = roi_cols[0].number_input("ROI x", min_value=0, max_value=max(metadata.width - 1, 0), value=0, step=1, key="msd_single_roi_x")
-            roi_y = roi_cols[1].number_input("ROI y", min_value=0, max_value=max(metadata.height - 1, 0), value=0, step=1, key="msd_single_roi_y")
-            roi_w = roi_cols[2].number_input("ROI width", min_value=1, max_value=max(metadata.width, 1), value=max(metadata.width, 1), step=1, key="msd_single_roi_w")
-            roi_h = roi_cols[3].number_input("ROI height", min_value=1, max_value=max(metadata.height, 1), value=max(metadata.height, 1), step=1, key="msd_single_roi_h")
+            roi_x = roi_cols[0].number_input(tr("ROI x"), min_value=0, max_value=max(metadata.width - 1, 0), value=0, step=1, key="msd_single_roi_x")
+            roi_y = roi_cols[1].number_input(tr("ROI y"), min_value=0, max_value=max(metadata.height - 1, 0), value=0, step=1, key="msd_single_roi_y")
+            roi_w = roi_cols[2].number_input(tr("ROI width"), min_value=1, max_value=max(metadata.width, 1), value=max(metadata.width, 1), step=1, key="msd_single_roi_w")
+            roi_h = roi_cols[3].number_input(tr("ROI height"), min_value=1, max_value=max(metadata.height, 1), value=max(metadata.height, 1), step=1, key="msd_single_roi_h")
             roi_box = (
                 int(roi_x),
                 int(roi_y),
@@ -1455,39 +1459,39 @@ def render_single_video_msd_workspace() -> None:
             )
 
         det_cols = st.columns(4)
-        threshold_method = det_cols[0].selectbox("Threshold method", ["otsu", "adaptive", "manual"], key="msd_single_threshold_method")
-        manual_threshold = det_cols[1].slider("Manual threshold", 0, 255, 128, key="msd_single_manual_threshold")
-        min_area = det_cols[2].number_input("Min particle area", min_value=1.0, value=5.0, step=1.0, key="msd_single_min_area")
-        max_area = det_cols[3].number_input("Max particle area", min_value=2.0, value=400.0, step=1.0, key="msd_single_max_area")
+        threshold_method = det_cols[0].selectbox(tr("Threshold method"), ["otsu", "adaptive", "manual"], format_func=tr, key="msd_single_threshold_method")
+        manual_threshold = det_cols[1].slider(tr("Manual threshold"), 0, 255, 128, key="msd_single_manual_threshold")
+        min_area = det_cols[2].number_input(tr("Min particle area"), min_value=1.0, value=5.0, step=1.0, key="msd_single_min_area")
+        max_area = det_cols[3].number_input(tr("Max particle area"), min_value=2.0, value=400.0, step=1.0, key="msd_single_max_area")
 
         det_cols2 = st.columns(4)
-        blur_kernel = det_cols2[0].slider("Blur kernel", 1, 31, 3, step=2, key="msd_single_blur_kernel")
-        bg_sub = det_cols2[1].checkbox("Background subtraction", value=True, key="msd_single_bg_sub")
-        min_circularity = det_cols2[2].slider("Min circularity", 0.0, 1.5, 0.0, 0.01, key="msd_single_min_circularity")
-        max_circularity = det_cols2[3].slider("Max circularity", 0.1, 2.0, 1.6, 0.01, key="msd_single_max_circularity")
+        blur_kernel = det_cols2[0].slider(tr("Blur kernel"), 1, 31, 3, step=2, key="msd_single_blur_kernel")
+        bg_sub = det_cols2[1].checkbox(tr("Background subtraction"), value=True, key="msd_single_bg_sub")
+        min_circularity = det_cols2[2].slider(tr("Min circularity"), 0.0, 1.5, 0.0, 0.01, key="msd_single_min_circularity")
+        max_circularity = det_cols2[3].slider(tr("Max circularity"), 0.1, 2.0, 1.6, 0.01, key="msd_single_max_circularity")
 
         det_cols3 = st.columns(4)
-        min_aspect_ratio = det_cols3[0].number_input("Min aspect ratio", min_value=0.05, value=0.3, step=0.05, key="msd_single_min_aspect_ratio")
-        max_aspect_ratio = det_cols3[1].number_input("Max aspect ratio", min_value=0.1, value=3.0, step=0.1, key="msd_single_max_aspect_ratio")
-        min_confidence = det_cols3[2].slider("Min confidence", 0.0, 1.0, 0.15, 0.01, key="msd_single_min_confidence")
-        adaptive_block_size = det_cols3[3].slider("Adaptive block size", 3, 101, 21, step=2, key="msd_single_adaptive_block_size")
+        min_aspect_ratio = det_cols3[0].number_input(tr("Min aspect ratio"), min_value=0.05, value=0.3, step=0.05, key="msd_single_min_aspect_ratio")
+        max_aspect_ratio = det_cols3[1].number_input(tr("Max aspect ratio"), min_value=0.1, value=3.0, step=0.1, key="msd_single_max_aspect_ratio")
+        min_confidence = det_cols3[2].slider(tr("Min confidence"), 0.0, 1.0, 0.15, 0.01, key="msd_single_min_confidence")
+        adaptive_block_size = det_cols3[3].slider(tr("Adaptive block size"), 3, 101, 21, step=2, key="msd_single_adaptive_block_size")
 
         tracking_cols = st.columns(4)
-        max_link_distance = tracking_cols[0].number_input("Max linking distance (px)", min_value=1.0, value=25.0, step=1.0, key="msd_single_max_link_distance")
-        max_frame_gap = tracking_cols[1].number_input("Max frame gap", min_value=0, value=2, step=1, key="msd_single_max_frame_gap")
-        min_track_length = tracking_cols[2].number_input("Min accepted track length", min_value=2, value=5, step=1, key="msd_single_min_track_length")
-        low_conf_threshold = tracking_cols[3].slider("Low-confidence threshold", 0.0, 1.0, 0.4, 0.01, key="msd_single_low_conf_threshold")
+        max_link_distance = tracking_cols[0].number_input(tr("Max linking distance (px)"), min_value=1.0, value=25.0, step=1.0, key="msd_single_max_link_distance")
+        max_frame_gap = tracking_cols[1].number_input(tr("Max frame gap"), min_value=0, value=2, step=1, key="msd_single_max_frame_gap")
+        min_track_length = tracking_cols[2].number_input(tr("Min accepted track length"), min_value=2, value=5, step=1, key="msd_single_min_track_length")
+        low_conf_threshold = tracking_cols[3].slider(tr("Low-confidence threshold"), 0.0, 1.0, 0.4, 0.01, key="msd_single_low_conf_threshold")
 
         msd_cols = st.columns(4)
-        max_lag_s = msd_cols[0].number_input("Maximum lag time (s)", min_value=0.01, value=1.0, step=0.1, key="msd_single_max_lag_s")
-        min_displacement_pairs = msd_cols[1].number_input("Minimum displacement pairs per lag", min_value=1, value=3, step=1, key="msd_single_min_displacement_pairs")
-        error_display = msd_cols[2].selectbox("Error display", ["SEM", "SD"], key="msd_single_error_display")
-        max_trajectories_display = msd_cols[3].number_input("Maximum trajectories displayed", min_value=1, value=100, step=1, key="msd_single_max_trajectories_display")
+        max_lag_s = msd_cols[0].number_input(tr("Maximum lag time (s)"), min_value=0.01, value=1.0, step=0.1, key="msd_single_max_lag_s")
+        min_displacement_pairs = msd_cols[1].number_input(tr("Minimum displacement pairs per lag"), min_value=1, value=3, step=1, key="msd_single_min_displacement_pairs")
+        error_display = msd_cols[2].selectbox(tr("Error display"), ["SEM", "SD"], format_func=tr, key="msd_single_error_display")
+        max_trajectories_display = msd_cols[3].number_input(tr("Maximum trajectories displayed"), min_value=1, value=100, step=1, key="msd_single_max_trajectories_display")
 
         msd_cols2 = st.columns(3)
-        include_interpolated = msd_cols2[0].checkbox("Include interpolated rows", value=False, key="msd_single_include_interpolated")
-        drift_correction = msd_cols2[1].checkbox("Drift correction", value=False, key="msd_single_drift_correction")
-        override_duration_limit = msd_cols2[2].checkbox("Override one-quarter duration lag cap", value=False, key="msd_single_override_duration_limit")
+        include_interpolated = msd_cols2[0].checkbox(tr("Include interpolated rows"), value=False, key="msd_single_include_interpolated")
+        drift_correction = msd_cols2[1].checkbox(tr("Drift correction"), value=False, key="msd_single_drift_correction")
+        override_duration_limit = msd_cols2[2].checkbox(tr("Override one-quarter duration lag cap"), value=False, key="msd_single_override_duration_limit")
 
     detection_config = DetectionConfig(
         threshold_method=threshold_method,
@@ -1524,15 +1528,15 @@ def render_single_video_msd_workspace() -> None:
         max_trajectories_display=int(max_trajectories_display),
     )
 
-    if st.button("Run MSD from this video", type="primary", key="msd_single_run_analysis"):
+    if st.button(tr("Run MSD from this video"), type="primary", key="msd_single_run_analysis"):
         try:
-            progress = st.progress(0.0, text="Detecting particles")
+            progress = st.progress(0.0, text=tr("Detecting particles"))
 
             def update_progress(done: int, total: int) -> None:
-                progress.progress(done / max(total, 1), text=f"Detecting particles {done}/{total}")
+                progress.progress(done / max(total, 1), text=tr("Detecting particles {}/{}", done, total))
 
             detections = run_detection(video_source, detection_config, roi_box=roi_box, progress_callback=update_progress)
-            progress.progress(1.0, text="Tracking particles")
+            progress.progress(1.0, text=tr("Tracking particles"))
             track_rows, _ = run_tracking(detections, tracking_config)
             micron_per_pixel = float(micron_per_pixel_input) if micron_per_pixel_input > 0 else None
             per_track_msd = compute_per_track_msd(
@@ -1577,26 +1581,26 @@ def render_single_video_msd_workspace() -> None:
             }
             st.session_state["single_msd_results_ready"] = True
             progress.empty()
-            st.success("Single-video MSD analysis complete.")
+            st.success(tr("Single-video MSD analysis complete."))
         except Exception as exc:
             reset_single_msd_results_state()
-            st.error(f"Single-video MSD analysis failed: {exc}")
+            st.error(tr("Single-video MSD analysis failed: {}", tr(str(exc))))
 
     if not st.session_state["single_msd_results_ready"]:
         return
 
-    st.subheader("MSD readout")
+    st.subheader(tr("MSD readout"))
     result_cols = st.columns(4)
     track_rows = st.session_state["single_msd_track_rows"]
-    result_cols[0].metric("Detections", len(st.session_state["single_msd_detections"]))
-    result_cols[1].metric("Tracks", int(track_rows["track_id"].nunique()) if not track_rows.empty else 0)
-    result_cols[2].metric("MSD lag rows", len(st.session_state["single_msd_summary"]))
-    result_cols[3].metric("Per-track MSD rows", len(st.session_state["single_msd_per_track_msd"]))
+    result_cols[0].metric(tr("Detections"), len(st.session_state["single_msd_detections"]))
+    result_cols[1].metric(tr("Tracks"), int(track_rows["track_id"].nunique()) if not track_rows.empty else 0)
+    result_cols[2].metric(tr("MSD lag rows"), len(st.session_state["single_msd_summary"]))
+    result_cols[3].metric(tr("Per-track MSD rows"), len(st.session_state["single_msd_per_track_msd"]))
 
     image_cols = st.columns(2)
     image_cols[0].image(
         cv2.cvtColor(st.session_state["single_msd_representative_image"], cv2.COLOR_BGR2RGB),
-        caption="Detected particles",
+        caption=tr("Detected particles"),
         use_container_width=True,
     )
     trajectory_image = render_trajectory_overlay(
@@ -1605,11 +1609,11 @@ def render_single_video_msd_workspace() -> None:
         int(min_track_length),
         int(max_trajectories_display),
     )
-    image_cols[1].image(cv2.cvtColor(trajectory_image, cv2.COLOR_BGR2RGB), caption="Trajectories", use_container_width=True)
+    image_cols[1].image(cv2.cvtColor(trajectory_image, cv2.COLOR_BGR2RGB), caption=tr("Trajectories"), use_container_width=True)
 
     st.pyplot(create_msd_summary_figure(st.session_state["single_msd_summary"], error_display), use_container_width=True)
 
-    table_tabs = st.tabs(["MSD summary", "Per-track MSD", "Tracks", "Detections", "Speed observations"])
+    table_tabs = st.tabs([tr("MSD summary"), tr("Per-track MSD"), tr("Tracks"), tr("Detections"), tr("Speed observations")])
     table_tabs[0].dataframe(st.session_state["single_msd_summary"], use_container_width=True)
     table_tabs[1].dataframe(st.session_state["single_msd_per_track_msd"], use_container_width=True)
     table_tabs[2].dataframe(st.session_state["single_msd_track_rows"], use_container_width=True)
@@ -1618,31 +1622,31 @@ def render_single_video_msd_workspace() -> None:
 
     download_cols = st.columns(3)
     download_cols[0].download_button(
-        "Download MSD summary CSV",
+        tr("Download MSD summary CSV"),
         st.session_state["single_msd_summary"].to_csv(index=False).encode("utf-8"),
         file_name="msd_summary.csv",
         mime="text/csv",
         key="msd_single_download_summary",
     )
     download_cols[1].download_button(
-        "Download per-track MSD CSV",
+        tr("Download per-track MSD CSV"),
         st.session_state["single_msd_per_track_msd"].to_csv(index=False).encode("utf-8"),
         file_name="per_track_msd.csv",
         mime="text/csv",
         key="msd_single_download_per_track",
     )
     download_cols[2].download_button(
-        "Download tracks CSV",
+        tr("Download tracks CSV"),
         st.session_state["single_msd_track_rows"].to_csv(index=False).encode("utf-8"),
         file_name="tracks.csv",
         mime="text/csv",
         key="msd_single_download_tracks",
     )
 
-    st.subheader("Export single-video MSD files")
+    st.subheader(tr("Export single-video MSD files"))
     default_output_dir = str((Path(__file__).resolve().parents[1] / "outputs").resolve())
-    output_dir = st.text_input("Output base folder", value=default_output_dir, key="msd_single_output_dir")
-    if st.button("Export single-video MSD files", key="msd_single_export"):
+    output_dir = st.text_input(tr("Output base folder"), value=default_output_dir, key="msd_single_output_dir")
+    if st.button(tr("Export single-video MSD files"), key="msd_single_export"):
         try:
             export_paths = export_single_msd_results(
                 output_dir=output_dir,
@@ -1659,25 +1663,26 @@ def render_single_video_msd_workspace() -> None:
                 error_display=error_display,
             )
             st.session_state["single_msd_export_paths"] = export_paths
-            st.success(f"Single-video MSD results exported to {export_paths['output_dir']}")
+            st.success(tr("Single-video MSD results exported to {}", export_paths['output_dir']))
         except Exception as exc:
-            st.error(f"Single-video MSD export failed: {exc}")
+            st.error(tr("Single-video MSD export failed: {}", tr(str(exc))))
 
     if st.session_state["single_msd_export_paths"] is not None:
-        with st.expander("Exported single-video MSD file paths", expanded=False):
+        with st.expander(tr("Exported single-video MSD file paths"), expanded=False):
             st.json(st.session_state["single_msd_export_paths"])
 
 
 def render_msd_workspace() -> None:
-    st.subheader("Tracer-particle MSD")
+    st.subheader(tr("Tracer-particle MSD"))
     st.write(
-        "Optional tracer-particle mean-squared-displacement workspace for comparing active algae flow against a static control without changing the main microrobot tracking workflow."
+        tr("Measure tracer motion in one video or compare an active algae sample with a static control.")
     )
-    st.caption("Lazy execution: this workspace only performs detection, tracking, MSD, and export after you enter this tab-like view and click the analysis button.")
+    st.caption(tr("Detection, tracking, and MSD calculations run when you start an analysis. You can export the results separately."))
 
     msd_mode = st.radio(
-        "MSD mode",
+        tr("MSD mode"),
         ["Single video readout", "Active/static comparison"],
+        format_func=tr,
         horizontal=True,
         key="msd_mode",
         label_visibility="collapsed",
@@ -1687,42 +1692,42 @@ def render_msd_workspace() -> None:
         return
 
     shared = st.checkbox(
-        "Share FPS and calibration between both videos",
+        tr("Share FPS and calibration between both videos"),
         value=st.session_state["msd_shared_fps_calibration"],
         key="msd_shared_fps_calibration",
     )
 
     upload_cols = st.columns(2)
     with upload_cols[0]:
-        active_file = st.file_uploader("Active algae condition video", type=["mp4", "avi", "mov", "tif", "tiff"], key="msd_active_uploader")
+        active_file = st.file_uploader(tr("Active algae condition video"), type=["mp4", "avi", "mov", "tif", "tiff"], key="msd_active_uploader")
         load_msd_video(active_file, "active")
     with upload_cols[1]:
-        static_file = st.file_uploader("Static/no-algae control video", type=["mp4", "avi", "mov", "tif", "tiff"], key="msd_static_uploader")
+        static_file = st.file_uploader(tr("Static/no-algae control video"), type=["mp4", "avi", "mov", "tif", "tiff"], key="msd_static_uploader")
         load_msd_video(static_file, "static")
 
     active_source = st.session_state["msd_active_video_source"]
     static_source = st.session_state["msd_static_video_source"]
     if active_source is None or static_source is None:
-        st.info("Load both condition videos to configure tracer-particle MSD analysis.")
+        st.info(tr("Load both condition videos to configure tracer-particle MSD analysis."))
         return
 
     fps_cols = st.columns(2)
     active_default_fps = float(active_source.metadata.fps if active_source.metadata.fps_reliable and active_source.metadata.fps > 0 else st.session_state["msd_active_fps_value"])
-    active_fps = fps_cols[0].number_input("Active FPS", min_value=0.1, value=active_default_fps, step=0.1, key="msd_active_fps_input")
+    active_fps = fps_cols[0].number_input(tr("Active FPS"), min_value=0.1, value=active_default_fps, step=0.1, key="msd_active_fps_input")
     st.session_state["msd_active_fps_value"] = active_fps
     if shared:
         static_fps = active_fps
-        fps_cols[1].caption(f"Static FPS shared from active: {static_fps:.2f}")
+        fps_cols[1].caption(tr("Static FPS shared from active: {:.2f}", static_fps))
     else:
         static_default_fps = float(static_source.metadata.fps if static_source.metadata.fps_reliable and static_source.metadata.fps > 0 else st.session_state["msd_static_fps_value"])
-        static_fps = fps_cols[1].number_input("Static FPS", min_value=0.1, value=static_default_fps, step=0.1, key="msd_static_fps_input")
+        static_fps = fps_cols[1].number_input(tr("Static FPS"), min_value=0.1, value=static_default_fps, step=0.1, key="msd_static_fps_input")
         st.session_state["msd_static_fps_value"] = static_fps
 
-    st.markdown("**Condition editor**")
+    st.markdown(tr("**Condition editor**"))
     edit_condition = st.radio(
-        "Choose which condition to inspect and annotate",
+        tr("Choose which condition to inspect and annotate"),
         options=list(MSD_CONDITIONS.keys()),
-        format_func=lambda value: MSD_CONDITIONS[value],
+        format_func=lambda value: tr(MSD_CONDITIONS[value]),
         horizontal=True,
         key="msd_edit_condition",
         label_visibility="collapsed",
@@ -1735,7 +1740,7 @@ def render_msd_workspace() -> None:
 
     frame_cols = st.columns(2)
     frame_index = frame_cols[0].slider(
-        "Frame navigation",
+        tr("Frame navigation"),
         0,
         max(metadata.frame_count - 1, 0),
         0,
@@ -1743,7 +1748,7 @@ def render_msd_workspace() -> None:
         key=f"{prefix}frame_index",
     )
     representative_frame_index = frame_cols[1].slider(
-        "Representative frame",
+        tr("Representative frame"),
         0,
         max(metadata.frame_count - 1, 0),
         int(st.session_state[representative_key]),
@@ -1754,33 +1759,33 @@ def render_msd_workspace() -> None:
     frame = video_source.get_frame(frame_index)
 
     if edit_condition == "active" and not active_source.metadata.fps_reliable:
-        st.warning("Active video FPS metadata was unreliable. Please confirm the manual FPS value.")
+        st.warning(tr("Active video FPS metadata was unreliable. Please confirm the manual FPS value."))
     if edit_condition == "static" and not static_source.metadata.fps_reliable and not shared:
-        st.warning("Static video FPS metadata was unreliable. Please confirm the manual FPS value.")
+        st.warning(tr("Static video FPS metadata was unreliable. Please confirm the manual FPS value."))
 
     info_cols = st.columns(5)
-    info_cols[0].metric("Frames", metadata.frame_count)
-    info_cols[1].metric("FPS", f"{(active_fps if edit_condition == 'active' else static_fps):.2f}")
-    info_cols[2].metric("Duration", f"{metadata.frame_count / (active_fps if edit_condition == 'active' else static_fps):.2f} s")
-    info_cols[3].metric("Width", metadata.width)
-    info_cols[4].metric("Height", metadata.height)
+    info_cols[0].metric(tr("Frames"), metadata.frame_count)
+    info_cols[1].metric(tr("FPS"), f"{(active_fps if edit_condition == 'active' else static_fps):.2f}")
+    info_cols[2].metric(tr("Duration"), f"{metadata.frame_count / (active_fps if edit_condition == 'active' else static_fps):.2f} s")
+    info_cols[3].metric(tr("Width"), metadata.width)
+    info_cols[4].metric(tr("Height"), metadata.height)
 
     toolbar_cols = st.columns(5)
-    if toolbar_cols[0].button("Inspect", key=f"{prefix}mode_inspect"):
+    if toolbar_cols[0].button(tr("Inspect"), key=f"{prefix}mode_inspect"):
         set_msd_annotation_mode(prefix, "inspect")
-    if toolbar_cols[1].button("Set fps and calibration", key=f"{prefix}mode_calibration"):
+    if toolbar_cols[1].button(tr("Set fps and calibration"), key=f"{prefix}mode_calibration"):
         set_msd_annotation_mode(prefix, "calibration")
-    if toolbar_cols[2].button("Select ROI", key=f"{prefix}mode_roi"):
+    if toolbar_cols[2].button(tr("Select ROI"), key=f"{prefix}mode_roi"):
         set_msd_annotation_mode(prefix, "roi")
-    if toolbar_cols[3].button("Select positive", key=f"{prefix}mode_positive"):
+    if toolbar_cols[3].button(tr("Select positive"), key=f"{prefix}mode_positive"):
         set_msd_annotation_mode(prefix, "positive")
-    if toolbar_cols[4].button("Select negative", key=f"{prefix}mode_negative"):
+    if toolbar_cols[4].button(tr("Select negative"), key=f"{prefix}mode_negative"):
         set_msd_annotation_mode(prefix, "negative")
 
     annotation_mode = st.session_state[f"{prefix}annotation_mode"]
     drawing_mode, stroke_color, mode_message = mode_config(annotation_mode)
-    st.caption(f"Editing `{MSD_CONDITIONS[edit_condition]}` in mode `{annotation_mode}`")
-    st.caption(mode_message)
+    st.caption(tr("Editing `{}` in mode `{}`", tr(MSD_CONDITIONS[edit_condition]), tr(str(annotation_mode))))
+    st.caption(tr(mode_message))
 
     background_frame = overlay_msd_annotations(prefix, frame, frame_index, exclude_mode=annotation_mode if annotation_mode != "inspect" else None)
     canvas_image, canvas_scale_x, canvas_scale_y = scale_frame_for_canvas(background_frame)
@@ -1830,47 +1835,47 @@ def render_msd_workspace() -> None:
             video_source=video_source,
         )
 
-    st.subheader("Tracer detection, tracking, and MSD parameters")
+    st.subheader(tr("Tracer detection, tracking, and MSD parameters"))
     det_cols = st.columns(4)
-    threshold_method = det_cols[0].selectbox("Threshold method", ["otsu", "adaptive", "manual"], key="msd_threshold_method")
-    manual_threshold = det_cols[1].slider("Manual threshold", 0, 255, 128, key="msd_manual_threshold")
-    min_area = det_cols[2].number_input("Min tracer area", min_value=1.0, value=5.0, step=1.0, key="msd_min_area")
-    max_area = det_cols[3].number_input("Max tracer area", min_value=2.0, value=400.0, step=1.0, key="msd_max_area")
+    threshold_method = det_cols[0].selectbox(tr("Threshold method"), ["otsu", "adaptive", "manual"], format_func=tr, key="msd_threshold_method")
+    manual_threshold = det_cols[1].slider(tr("Manual threshold"), 0, 255, 128, key="msd_manual_threshold")
+    min_area = det_cols[2].number_input(tr("Min tracer area"), min_value=1.0, value=5.0, step=1.0, key="msd_min_area")
+    max_area = det_cols[3].number_input(tr("Max tracer area"), min_value=2.0, value=400.0, step=1.0, key="msd_max_area")
 
     det_cols2 = st.columns(4)
-    blur_kernel = det_cols2[0].slider("Blur kernel", 1, 31, 3, step=2, key="msd_blur_kernel")
-    bg_sub = det_cols2[1].checkbox("Background subtraction", value=True, key="msd_bg_sub")
-    min_circularity = det_cols2[2].slider("Min circularity", 0.0, 1.5, 0.0, 0.01, key="msd_min_circularity")
-    max_circularity = det_cols2[3].slider("Max circularity", 0.1, 2.0, 1.6, 0.01, key="msd_max_circularity")
+    blur_kernel = det_cols2[0].slider(tr("Blur kernel"), 1, 31, 3, step=2, key="msd_blur_kernel")
+    bg_sub = det_cols2[1].checkbox(tr("Background subtraction"), value=True, key="msd_bg_sub")
+    min_circularity = det_cols2[2].slider(tr("Min circularity"), 0.0, 1.5, 0.0, 0.01, key="msd_min_circularity")
+    max_circularity = det_cols2[3].slider(tr("Max circularity"), 0.1, 2.0, 1.6, 0.01, key="msd_max_circularity")
 
     det_cols3 = st.columns(4)
-    min_aspect_ratio = det_cols3[0].number_input("Min aspect ratio", min_value=0.05, value=0.3, step=0.05, key="msd_min_aspect_ratio")
-    max_aspect_ratio = det_cols3[1].number_input("Max aspect ratio", min_value=0.1, value=3.0, step=0.1, key="msd_max_aspect_ratio")
-    min_confidence = det_cols3[2].slider("Min confidence", 0.0, 1.0, 0.15, 0.01, key="msd_min_confidence")
-    adaptive_block_size = det_cols3[3].slider("Adaptive block size", 3, 101, 21, step=2, key="msd_adaptive_block_size")
+    min_aspect_ratio = det_cols3[0].number_input(tr("Min aspect ratio"), min_value=0.05, value=0.3, step=0.05, key="msd_min_aspect_ratio")
+    max_aspect_ratio = det_cols3[1].number_input(tr("Max aspect ratio"), min_value=0.1, value=3.0, step=0.1, key="msd_max_aspect_ratio")
+    min_confidence = det_cols3[2].slider(tr("Min confidence"), 0.0, 1.0, 0.15, 0.01, key="msd_min_confidence")
+    adaptive_block_size = det_cols3[3].slider(tr("Adaptive block size"), 3, 101, 21, step=2, key="msd_adaptive_block_size")
 
     tracking_cols = st.columns(4)
-    max_link_distance = tracking_cols[0].number_input("Max linking distance (px)", min_value=1.0, value=25.0, step=1.0, key="msd_max_link_distance")
-    max_frame_gap = tracking_cols[1].number_input("Max frame gap", min_value=0, value=2, step=1, key="msd_max_frame_gap")
-    min_track_length = tracking_cols[2].number_input("Min accepted track length", min_value=2, value=5, step=1, key="msd_min_track_length")
-    low_conf_threshold = tracking_cols[3].slider("Low-confidence threshold", 0.0, 1.0, 0.4, 0.01, key="msd_low_conf_threshold")
+    max_link_distance = tracking_cols[0].number_input(tr("Max linking distance (px)"), min_value=1.0, value=25.0, step=1.0, key="msd_max_link_distance")
+    max_frame_gap = tracking_cols[1].number_input(tr("Max frame gap"), min_value=0, value=2, step=1, key="msd_max_frame_gap")
+    min_track_length = tracking_cols[2].number_input(tr("Min accepted track length"), min_value=2, value=5, step=1, key="msd_min_track_length")
+    low_conf_threshold = tracking_cols[3].slider(tr("Low-confidence threshold"), 0.0, 1.0, 0.4, 0.01, key="msd_low_conf_threshold")
 
     msd_cols = st.columns(4)
-    max_lag_s = msd_cols[0].number_input("Maximum lag time (s)", min_value=0.01, value=1.0, step=0.1, key="msd_max_lag_s")
-    min_displacement_pairs = msd_cols[1].number_input("Minimum displacement pairs per lag", min_value=1, value=3, step=1, key="msd_min_displacement_pairs")
-    error_display = msd_cols[2].selectbox("Error display", ["SEM", "SD"], key="msd_error_display")
-    max_trajectories_display = msd_cols[3].number_input("Maximum trajectories displayed", min_value=1, value=100, step=1, key="msd_max_trajectories_display")
+    max_lag_s = msd_cols[0].number_input(tr("Maximum lag time (s)"), min_value=0.01, value=1.0, step=0.1, key="msd_max_lag_s")
+    min_displacement_pairs = msd_cols[1].number_input(tr("Minimum displacement pairs per lag"), min_value=1, value=3, step=1, key="msd_min_displacement_pairs")
+    error_display = msd_cols[2].selectbox(tr("Error display"), ["SEM", "SD"], format_func=tr, key="msd_error_display")
+    max_trajectories_display = msd_cols[3].number_input(tr("Maximum trajectories displayed"), min_value=1, value=100, step=1, key="msd_max_trajectories_display")
 
     msd_cols2 = st.columns(4)
-    include_interpolated = msd_cols2[0].checkbox("Include interpolated rows", value=False, key="msd_include_interpolated")
-    drift_correction = msd_cols2[1].checkbox("Drift correction", value=True, key="msd_drift_correction")
-    override_duration_limit = msd_cols2[2].checkbox("Override one-quarter duration lag cap", value=False, key="msd_override_duration_limit")
-    heatmap_min_count = msd_cols2[3].number_input("Heatmap minimum count", min_value=1, value=3, step=1, key="msd_heatmap_min_count")
+    include_interpolated = msd_cols2[0].checkbox(tr("Include interpolated rows"), value=False, key="msd_include_interpolated")
+    drift_correction = msd_cols2[1].checkbox(tr("Drift correction"), value=True, key="msd_drift_correction")
+    override_duration_limit = msd_cols2[2].checkbox(tr("Override one-quarter duration lag cap"), value=False, key="msd_override_duration_limit")
+    heatmap_min_count = msd_cols2[3].number_input(tr("Heatmap minimum count"), min_value=1, value=3, step=1, key="msd_heatmap_min_count")
 
     msd_cols3 = st.columns(3)
-    heatmap_bin_size_px = msd_cols3[0].number_input("Heatmap bin size (px)", min_value=1.0, value=40.0, step=1.0, key="msd_heatmap_bin_size_px")
-    heatmap_smoothing_sigma = msd_cols3[1].number_input("Heatmap smoothing sigma", min_value=0.0, value=0.0, step=0.5, key="msd_heatmap_smoothing_sigma")
-    msd_cols3[2].caption("MSD uses actual frame-number differences, so missing frames are handled without assuming array-index lag equals frame lag.")
+    heatmap_bin_size_px = msd_cols3[0].number_input(tr("Heatmap bin size (px)"), min_value=1.0, value=40.0, step=1.0, key="msd_heatmap_bin_size_px")
+    heatmap_smoothing_sigma = msd_cols3[1].number_input(tr("Heatmap smoothing sigma"), min_value=0.0, value=0.0, step=0.5, key="msd_heatmap_smoothing_sigma")
+    msd_cols3[2].caption(tr("MSD uses the difference between frame numbers to account for missing frames."))
 
     detection_config = DetectionConfig(
         threshold_method=threshold_method,
@@ -1910,7 +1915,7 @@ def render_msd_workspace() -> None:
         max_trajectories_display=int(max_trajectories_display),
     )
 
-    if st.button("Run tracer-particle MSD analysis", type="primary", key="msd_run_analysis"):
+    if st.button(tr("Run tracer-particle MSD analysis"), type="primary", key="msd_run_analysis"):
         st.session_state["msd_run_requested"] = True
         if should_run_msd_pipeline(st.session_state["workspace"], True):
             try:
@@ -1975,43 +1980,41 @@ def render_msd_workspace() -> None:
                     },
                 }
                 st.session_state["msd_results_ready"] = True
-                st.success("Tracer-particle MSD analysis complete.")
+                st.success(tr("Tracer-particle MSD analysis complete."))
             except Exception as exc:
                 reset_msd_results_state()
-                st.error(f"MSD analysis failed: {exc}")
+                st.error(tr("MSD analysis failed: {}", tr(str(exc))))
 
     if not st.session_state["msd_results_ready"]:
         return
 
-    st.subheader("MSD outputs")
+    st.subheader(tr("MSD outputs"))
     active_source_info = st.session_state.get("msd_active_source_info", {})
     static_source_info = st.session_state.get("msd_static_source_info", {})
     source_cols = st.columns(2)
     source_cols[0].caption(
-        f"Active source: {active_source_info.get('name', 'unknown')} "
-        f"[{active_source_info.get('short_hash', 'no-hash')}]"
+        tr("Active source: {} [{}]", active_source_info.get('name', 'unknown'), active_source_info.get('short_hash', 'no-hash'))
     )
     source_cols[1].caption(
-        f"Static source: {static_source_info.get('name', 'unknown')} "
-        f"[{static_source_info.get('short_hash', 'no-hash')}]"
+        tr("Static source: {} [{}]", static_source_info.get('name', 'unknown'), static_source_info.get('short_hash', 'no-hash'))
     )
     if active_source_info and static_source_info and active_source_info.get("sha256") == static_source_info.get("sha256"):
-        st.error("Active and static uploads have identical file content. Please upload two different files before comparing MSD.")
+        st.error(tr("Active and static uploads have identical file content. Please upload two different files before comparing MSD."))
 
     result_cols = st.columns(4)
     active_track_count = int(st.session_state["msd_active_track_rows"]["track_id"].nunique()) if not st.session_state["msd_active_track_rows"].empty else 0
     static_track_count = int(st.session_state["msd_static_track_rows"]["track_id"].nunique()) if not st.session_state["msd_static_track_rows"].empty else 0
-    result_cols[0].metric("Active detections", len(st.session_state["msd_active_detections"]))
-    result_cols[1].metric("Static detections", len(st.session_state["msd_static_detections"]))
-    result_cols[2].metric("Active tracks", active_track_count)
-    result_cols[3].metric("Static tracks", static_track_count)
+    result_cols[0].metric(tr("Active detections"), len(st.session_state["msd_active_detections"]))
+    result_cols[1].metric(tr("Static detections"), len(st.session_state["msd_static_detections"]))
+    result_cols[2].metric(tr("Active tracks"), active_track_count)
+    result_cols[3].metric(tr("Static tracks"), static_track_count)
 
-    st.markdown("**A. Representative frames**")
+    st.markdown(tr("**A. Representative frames**"))
     rep_cols = st.columns(2)
-    rep_cols[0].image(cv2.cvtColor(st.session_state["msd_active_representative_image"], cv2.COLOR_BGR2RGB), caption="Active algae detections", use_container_width=True)
-    rep_cols[1].image(cv2.cvtColor(st.session_state["msd_static_representative_image"], cv2.COLOR_BGR2RGB), caption="Static control detections", use_container_width=True)
+    rep_cols[0].image(cv2.cvtColor(st.session_state["msd_active_representative_image"], cv2.COLOR_BGR2RGB), caption=tr("Active algae detections"), use_container_width=True)
+    rep_cols[1].image(cv2.cvtColor(st.session_state["msd_static_representative_image"], cv2.COLOR_BGR2RGB), caption=tr("Static control detections"), use_container_width=True)
 
-    st.markdown("**B. Particle trajectories**")
+    st.markdown(tr("**B. Particle trajectories**"))
     traj_cols = st.columns(2)
     active_traj = render_trajectory_overlay(
         st.session_state["msd_active_representative_image"],
@@ -2025,10 +2028,10 @@ def render_msd_workspace() -> None:
         int(min_track_length),
         int(max_trajectories_display),
     )
-    traj_cols[0].image(cv2.cvtColor(active_traj, cv2.COLOR_BGR2RGB), caption="Active trajectories", use_container_width=True)
-    traj_cols[1].image(cv2.cvtColor(static_traj, cv2.COLOR_BGR2RGB), caption="Static trajectories", use_container_width=True)
+    traj_cols[0].image(cv2.cvtColor(active_traj, cv2.COLOR_BGR2RGB), caption=tr("Active trajectories"), use_container_width=True)
+    traj_cols[1].image(cv2.cvtColor(static_traj, cv2.COLOR_BGR2RGB), caption=tr("Static trajectories"), use_container_width=True)
 
-    st.markdown("**C. Spatial speed heatmaps**")
+    st.markdown(tr("**C. Spatial speed heatmaps**"))
     st.pyplot(
         create_speed_heatmap_comparison_figure(
             active_speeds=st.session_state["msd_active_speed_observations"],
@@ -2042,25 +2045,25 @@ def render_msd_workspace() -> None:
         use_container_width=True,
     )
 
-    st.markdown("**D. Active-versus-static MSD**")
+    st.markdown(tr("**D. Active-versus-static MSD**"))
     active_summary = st.session_state["msd_summary"][st.session_state["msd_summary"]["condition"] == "active"].reset_index(drop=True)
     static_summary = st.session_state["msd_summary"][st.session_state["msd_summary"]["condition"] == "static"].reset_index(drop=True)
     if active_summary.empty:
-        st.warning("Active video produced no MSD rows. Try lowering minimum track length, minimum displacement pairs, or particle detection thresholds.")
+        st.warning(tr("Active video produced no MSD rows. Try lowering minimum track length, minimum displacement pairs, or particle detection thresholds."))
     if static_summary.empty:
-        st.warning("Static video produced no MSD rows, so its curve cannot be drawn. Try lowering minimum track length, minimum displacement pairs, or static detection thresholds.")
+        st.warning(tr("Static video produced no MSD rows, so its curve cannot be drawn. Try lowering minimum track length, minimum displacement pairs, or static detection thresholds."))
     st.pyplot(create_msd_comparison_figure(active_summary, static_summary, error_display), use_container_width=True)
 
-    with st.expander("Detailed MSD tables", expanded=False):
+    with st.expander(tr("Detailed MSD tables"), expanded=False):
         st.dataframe(st.session_state["msd_per_track_msd"], use_container_width=True)
         st.dataframe(st.session_state["msd_summary"], use_container_width=True)
         st.dataframe(st.session_state["msd_active_speed_observations"], use_container_width=True)
         st.dataframe(st.session_state["msd_static_speed_observations"], use_container_width=True)
 
-    st.subheader("Export MSD results")
+    st.subheader(tr("Export MSD results"))
     default_output_dir = str((Path(__file__).resolve().parents[1] / "outputs").resolve())
-    output_dir = st.text_input("Output base folder", value=default_output_dir, key="msd_output_dir")
-    if st.button("Export MSD comparison files", key="msd_export"):
+    output_dir = st.text_input(tr("Output base folder"), value=default_output_dir, key="msd_output_dir")
+    if st.button(tr("Export MSD comparison files"), key="msd_export"):
         try:
             export_paths = export_msd_results(
                 output_dir=output_dir,
@@ -2086,12 +2089,12 @@ def render_msd_workspace() -> None:
                 error_display=error_display,
             )
             st.session_state["msd_export_paths"] = export_paths
-            st.success(f"MSD results exported to {export_paths['output_dir']}")
+            st.success(tr("MSD results exported to {}", export_paths['output_dir']))
         except Exception as exc:
-            st.error(f"MSD export failed: {exc}")
+            st.error(tr("MSD export failed: {}", tr(str(exc))))
 
     if st.session_state["msd_export_paths"] is not None:
-        with st.expander("Exported MSD file paths", expanded=False):
+        with st.expander(tr("Exported MSD file paths"), expanded=False):
             st.json(st.session_state["msd_export_paths"])
 
 
@@ -2099,11 +2102,12 @@ def main() -> None:
     init_state()
     init_msd_state()
 
-    st.title("MicroMotorTracker-AI")
+    heading, language = st.columns([3, 1])
+    language.radio("Language / 界面语言", ["English", "中文"], horizontal=True, key="ui_language")
+    heading.title(tr("Microrobot Tracking System"))
     st.write(
-        "Local Streamlit app for microscopy video loading, calibration, example-guided detection, tracking, motility analysis, and optional tracer-particle MSD comparison."
+        tr("Track microrobots, measure motility, or analyze tracer-particle mean squared displacement (MSD) in local microscopy videos.")
     )
-    st.caption("UI build: 2026-07-22-msd-workspace")
 
     st.markdown(
         """
@@ -2119,8 +2123,9 @@ def main() -> None:
         unsafe_allow_html=True,
     )
     workspace = st.radio(
-        "Workspace",
+        tr("Workspace"),
         options=WORKSPACES,
+        format_func=tr,
         horizontal=True,
         key="workspace",
         label_visibility="collapsed",

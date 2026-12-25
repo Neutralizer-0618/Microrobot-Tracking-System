@@ -1,8 +1,16 @@
 # Microrobot Tracking System
 
-Microrobot Tracking System is a local Streamlit application for microscopy-video analysis of micromotors, biohybrid microrobots, and optional tracer-particle MSD comparison. It provides a full MVP pipeline from video loading and scale calibration to object detection, multi-object tracking, motility analysis, and export of annotated results.
+**English** · [简体中文](README.zh-CN.md) · [Install and run](#installation)
 
-The project is designed for Windows-first local use, with an emphasis on reproducibility, interpretability, and lightweight classical computer vision rather than heavy cloud or deep-learning dependencies.
+Track individual microrobots in microscopy videos and measure how fast and how far they move. Draw a reference line to convert pixels to micrometers, mark examples, and review the resulting tracks before exporting annotated video and tables.
+
+For tracer particles, use the **Tracer-particle MSD** workspace to plot mean squared displacement for one video or compare an active sample with a static control. Both workflows run locally in Streamlit.
+
+The interface opens in English. Select **中文** under **Language** to switch to Simplified Chinese. Export field names and scientific plot labels stay in English for consistency across runs.
+
+![Detections, trajectories and a mean squared displacement curve from a synthetic video](docs/preview.png)
+
+*Example with synthetic data. The app follows 16 moving spots across 45 frames. The left panel shows detections in one frame and the right panel shows the trajectories. The curve below shows mean squared displacement at different time lags.*
 
 ## What it does
 
@@ -20,14 +28,12 @@ The project is designed for Windows-first local use, with an emphasis on reprodu
 
 ## Workspaces
 
-The app now exposes two parallel top-level workspaces:
+Choose a workspace at the top of the page.
 
 - `Microrobot Tracking`
 - `Tracer-particle MSD`
 
-The original micromotor workflow remains unchanged in the tracking workspace.
-
-The MSD workspace is optional and lazily rendered. It only runs detection, tracking, MSD calculation, and MSD exports after the user enters that workspace and clicks the MSD analysis button.
+Each workspace runs its analysis on demand. You can inspect the results before you export them.
 
 ## Microrobot Tracking workflow
 
@@ -50,7 +56,9 @@ The same main frame area is reused throughout the workflow so the user stays anc
 
 ## Tracer-particle MSD workflow
 
-The MSD workspace is designed for comparing two condition videos:
+**Single video readout** accepts a video or TIFF stack. Set the frame rate and enter the scale in micrometers per pixel, or leave the scale at zero for pixel units. Select **Run MSD from this video** to see the curves, inspect individual tracks, and download the tables.
+
+**Active/static comparison** accepts two videos.
 
 - `Active algae condition`
 - `Static/no-algae control`
@@ -91,8 +99,6 @@ The MSD workspace then produces:
 
 ## Technical approach
 
-This MVP intentionally prioritizes reliability and interpretability over deep-learning complexity.
-
 ### Detection
 
 - Thresholding
@@ -116,7 +122,7 @@ This MVP intentionally prioritizes reliability and interpretability over deep-le
 ### Tracer-particle MSD
 
 - Reuses the same local video-loading, calibration, ROI, detection, and tracking infrastructure
-- Computes lag using actual frame-number differences rather than assuming array index equals lag
+- Computes lag using actual frame numbers, including gaps
 - Excludes interpolated tracking rows from MSD by default
 - Supports optional drift correction
 - Aggregates MSD by first computing per-track curves and then summary statistics across tracks
@@ -158,10 +164,12 @@ Each run creates a timestamped export folder containing files such as:
 - `annotated_tracking_video.mp4`
 - `trajectory_overlay.png`
 - `speed_histogram.png`
-- `per_track_speed_vs_time.png`
+- `per_window_speed_statistics.csv`
+- `speed_distribution_table.csv`
+- `motility_ratio.png`
 - `msd_plot.png` when enough trajectories are available
 
-When the optional MSD workspace is run, it creates a separate MSD export folder containing:
+For a single video, the MSD export includes `tracks.csv`, `speed_observations.csv`, per-track and summary MSD tables, the analysis parameters, and plots. The two-video comparison exports the following files.
 
 - `active_tracks.csv`
 - `static_tracks.csv`
@@ -194,6 +202,7 @@ micromotor_tracker/
     canvas_compat.py
     config.py
     geometry.py
+    i18n.py
 tests/
 example_data/
 requirements.txt
@@ -203,16 +212,17 @@ README.md
 
 ## Installation
 
+[Download the project ZIP](https://github.com/Neutralizer-0618/Microrobot-Tracking-System/archive/refs/heads/main.zip), extract it and open PowerShell in the folder containing `requirements.txt`. The commands below assume Python is installed.
+
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 ## Run the app
 
 ```powershell
-streamlit run micromotor_tracker/app.py
+.\.venv\Scripts\python.exe -m streamlit run micromotor_tracker/app.py
 ```
 
 Or on Windows:
@@ -224,13 +234,13 @@ Or on Windows:
 ## Run tests
 
 ```powershell
-python -m unittest discover -s tests
+.\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
 ## Limitations
 
-- ROI is currently rectangular rather than polygonal
-- The classifier is small-sample and feature-based, not deep-learning based
+- The ROI is limited to a rectangle
+- The classifier relies on a small set of labeled examples and handcrafted features
 - Dense overlaps and frequent occlusions can still reduce tracking quality
 - The review workflow does not yet include advanced annotation management or manual track editing
 - TIFF stacks generally still require manual FPS confirmation
