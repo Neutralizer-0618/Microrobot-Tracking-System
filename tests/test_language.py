@@ -31,12 +31,19 @@ class LanguageTests(unittest.TestCase):
         app = AppTest.from_file(str(APP), default_timeout=45).run()
         self.assertFalse(app.exception)
         self.assertEqual(app.radio(key="ui_language").value, "English")
+        feedback = app.get("link_button")[0].proto
+        self.assertEqual(feedback.label, "Send private feedback")
+        for name in ("README.md", "README.zh-CN.md"):
+            self.assertIn(f"]({feedback.url})", (APP.parents[1] / name).read_text("utf-8"))
         app.radio(key="workspace").set_value("Tracer-particle MSD").run()
         app.radio(key="msd_mode").set_value("Active/static comparison").run()
         for language, title in [("中文", "微型机器人追踪系统"), ("English", "Microrobot Tracking System")]:
             app.radio(key="ui_language").set_value(language).run()
             self.assertFalse(app.exception)
             self.assertEqual(app.title[0].value, title)
+            link = app.get("link_button")[0].proto
+            self.assertEqual(link.label, translate("Send private feedback", language=language))
+            self.assertEqual(link.url, feedback.url)
             self.assertEqual(app.radio(key="workspace").value, "Tracer-particle MSD")
             self.assertEqual(app.radio(key="msd_mode").value, "Active/static comparison")
             self.assertEqual(app.radio(key="workspace").options[0],

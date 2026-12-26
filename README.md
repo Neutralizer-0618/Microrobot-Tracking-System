@@ -1,12 +1,14 @@
 # Microrobot Tracking System
 
-**English** · [简体中文](README.zh-CN.md) · [Install and run](#installation)
+**English** · [简体中文](README.zh-CN.md) · [Install and run](#installation) · [Send private feedback](https://docs.google.com/forms/d/e/1FAIpQLSdrw2TUuxfJl4pZ7hjx17J7G0UuLERHxyn4YRcWcM23tD3BMw/viewform?usp=pp_url&entry.116500054=Microrobot%20Tracking%20System&hl=en)
 
 Track individual microrobots in microscopy videos and measure how fast and how far they move. Draw a reference line to convert pixels to micrometers, mark examples, and review the resulting tracks before exporting annotated video and tables.
 
 For tracer particles, use the **Tracer-particle MSD** workspace to plot mean squared displacement for one video or compare an active sample with a static control. Both workflows run locally in Streamlit.
 
 The interface opens in English. Select **中文** under **Language** to switch to Simplified Chinese. Export field names and scientific plot labels stay in English for consistency across runs.
+
+**Send private feedback** opens Google Forms in a new tab and requires an internet connection. Other visitors cannot see your response. The app does not attach videos, file names, or analysis results.
 
 ![Detections, trajectories and a mean squared displacement curve from a synthetic video](docs/preview.png)
 

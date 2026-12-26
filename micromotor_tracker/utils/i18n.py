@@ -254,6 +254,8 @@ CHINESE = {
     "Inspect mode: browse frames and review overlays.": "查看模式下，可逐帧浏览视频并检查叠加标记。",
     "At least one positive example is required.": "请至少标注一个正样本。",
     "Microrobot Tracking System": "微型机器人追踪系统",
+    "Send private feedback": "私密反馈",
+    "Opens Google Forms in a new tab. Your videos and analysis results stay local.": "将在新标签页打开 Google 表单。视频和分析结果保留在本机。",
     "FPS must be greater than zero for motility analysis.": "运动分析要求帧率大于零。",
     "FPS must be greater than zero for MSD analysis.": "MSD 分析要求帧率大于零。",
     "Unsupported frame format.": "不支持此帧格式。",

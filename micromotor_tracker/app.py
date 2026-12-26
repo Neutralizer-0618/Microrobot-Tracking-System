@@ -53,6 +53,7 @@ CALIBRATION_COLOR = "#ff006e"
 ROI_COLOR = "#3a86ff"
 POSITIVE_COLOR = "#ff9f1c"
 NEGATIVE_COLOR = "#d90429"
+FEEDBACK_URL = "https://docs.google.com/forms/d/e/1FAIpQLSdrw2TUuxfJl4pZ7hjx17J7G0UuLERHxyn4YRcWcM23tD3BMw/viewform?usp=pp_url&entry.116500054=Microrobot%20Tracking%20System&hl=en"
 WORKSPACES = ["Microrobot Tracking", "Tracer-particle MSD"]
 MSD_CONDITIONS = {
     "active": "Active algae condition",
@@ -2122,13 +2123,19 @@ def main() -> None:
         """,
         unsafe_allow_html=True,
     )
-    workspace = st.radio(
+    workspace_picker, feedback = st.columns([3, 1])
+    workspace = workspace_picker.radio(
         tr("Workspace"),
         options=WORKSPACES,
         format_func=tr,
         horizontal=True,
         key="workspace",
         label_visibility="collapsed",
+    )
+    feedback.link_button(
+        tr("Send private feedback"),
+        FEEDBACK_URL,
+        help=tr("Opens Google Forms in a new tab. Your videos and analysis results stay local."),
     )
 
     if workspace == "Microrobot Tracking":
